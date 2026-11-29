@@ -112,6 +112,10 @@ set-resources:
         threads: "1"
         mem: "4GB"
         runtime: "1h"
+    predemux_sex_calls:
+        threads: "1"
+        mem: "16GB"
+        runtime: "1h"
     copy_original_features:
         threads: "1"
         mem: "500MB"
