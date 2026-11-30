@@ -616,11 +616,105 @@ How they are read, and what they cannot see:
   `unavailable_in_source_run`. The index sequences are in the FASTQ set. Whether a second index was
   read is also recorded in the web summary (a quality value for the second index read is present or
   absent).
+  `index_type` of `captures.preprocessing.index_hopping.tsv` reads it from there.
 - A multi capture's assigned and unassigned BAMs list the same read groups: they are listed once,
   the leading records of both are pooled and the index counts are summed. With `create-bam: false`
   the read-group table has a header only and the capture row says `bam_not_produced`.
 - The lane-mate table sees only the captures of this run. A library of another project, or a capture
   processed in another output folder, that shared a lane is invisible.
+
+### Index hopping
+
+On a patterned flow cell a read can take the sample index of another library on its lane (index
+hopping). In a single-index library such reads are kept, so a capture holds copies of its lane
+mates' molecules and of whole cells: phantom cells, which appear in one library only because reads
+of another library hopped into it. A molecule is a barcode, a gene and a UMI. Two captures hold
+different cells, so the same three values in two libraries of one lane are a copy, a chance repeat,
+or an artefact read that many libraries make. `qc_index_hopping` (in `workflow/envs/qc.yaml`)
+joins a capture's Gene Expression molecules with those of each lane mate on all three values and
+compares the reads each library gave the molecule. It writes three tables per capture:
+
+- `summary/qc/<capture>/droplets.preprocessing.index_hopping.tsv.gz`: one row per barcode at or
+  above the UMI floor, or called by Cell Ranger, that holds a molecule a lane mate also holds. It
+  counts the barcode's molecules assessed and shared, and of the shared ones those a mate holds with
+  more reads, with equal reads and with fewer. It names the leading candidate source (the mate that
+  holds the most of the barcode's molecules with more reads) and how many mates are candidates. In a
+  capture with `index_hopping_status` `assessed`, a droplet candidate with no row holds no shared
+  molecule: its molecules assessed are the droplet table's `n_umi`, its counts and candidates are 0,
+  its share is 0 (empty when it has no molecule), it has no leading candidate and its
+  `leading_candidate_status` is `no_candidate`. In a capture not assessed, no row means nothing was
+  measured.
+- `summary/qc/<capture>/captures.preprocessing.index_hopping.tsv`: one row per capture with the
+  setting, the index type and how it was decided, the lane mates in the run and how many were joined,
+  and the same counts over every barcode, over Cell Ranger's cells and over the uncalled barcodes from
+  the UMI floor to 99 UMIs, with a null. `index_hopping_status` separates a joined capture
+  (`assessed`, possibly with no copy), a capture with no lane mate in the run or none with its UMI
+  length (`no_eligible_mate`) and a capture the setting skips (`not_assessed`).
+- `summary/qc/<capture>/capture_pairs.preprocessing.index_hopping.tsv`: one row per lane mate of
+  the capture in the run, with the molecules of each file, the overlap as a share of each, who gave
+  more reads, and the null. The rows with `pair_join_status` `assessed` are the mate files
+  that entered the capture's numbers.
+
+`params.qc.index-hopping` chooses which captures are joined:
+
+| Setting | Captures joined |
+|---------|-----------------|
+| `enabled: false` | none; every capture reads `not_assessed` |
+| `libraries: single-index` (default) | every capture except those whose web summary records a second index read |
+| `libraries: all` | every capture with a lane mate in the run |
+
+The capture table's `index_hopping_setting` records the setting as one word: `off` when `enabled`
+is false, otherwise the value of `libraries`.
+
+The rule that decides which library a shared molecule came from is the read-majority rule of
+DropletUtils' `swappedDrops` (Griffiths and colleagues 2018) and of PhantomPurgeR (Farouni and
+colleagues 2020), recorded and not applied: nothing is removed. `n_molecules_mate_more_reads` counts
+the molecules that `swappedDrops` removes from the capture at any `min.frac`, the part of its
+removal that does not depend on that setting. `swappedDrops` also removes ties and the molecules
+the capture leads with under `min.frac` of the summed reads, so the counts are a lower bound on its
+removals. PhantomPurgeR takes the same decision for every molecule whose reads do not tie, and
+models the hopping rate besides.
+
+A dual-index library is left out by default: a hopped read keeps the other library's second index,
+so demultiplexing on both indexes sets it aside. The BAM does not carry the index read. The index
+type comes from the web summary, whose diagnostics block holds the Q30 share of each index read:
+with no value for the second index read (`i2`) the library was read with one index (`single`),
+otherwise with two (`dual`). The block is written once for the capture, so in a multi run an `i2`
+value may come from another library and leaves the Gene Expression library's type undecided
+(`precondition_not_met`); a web summary without the block reads `unavailable_in_source_run`. The
+default setting joins both. The block records the index reads Cell Ranger was given, not how the
+library was demultiplexed: a dual-index library sequenced without its second index read reads
+`single`, and one demultiplexed on its first index only reads `dual` and is skipped by default
+(`all` covers it).
+
+How the join works, and what it cannot see:
+
+- Lane mates are the other captures of this run with a Gene Expression read group on one of the
+  capture's flow-cell lanes (`lane_mates.preprocessing.tsv`, from the BAM headers). A library on the
+  lane that is not a capture of this run is invisible, so a capture processed alone, or with a mate
+  missing, has fewer or no mates; `n_mates_in_run`, `n_mates_assessed` and the pair rows show it.
+  With `create-bam: false` no lane is known and the capture reads `bam_not_produced`.
+- The molecule file keeps no lane per molecule. A shared molecule is compared with every mate on any
+  of the capture's lanes, so the leading candidate is a candidate source among the mates observed.
+  On a tie the first mate in C order of `capture_id` leads, and `leading_candidate_status` says
+  `tied`.
+- A copy keeps its barcode, gene and UMI, so the join needs all three. A UMI repeats by chance within
+  a gene across the cells of a lane, so the barcode stays in the key. A copied read whose barcode
+  Cell Ranger corrected to another barcode is not found.
+- The null reverses the base order of each mate molecule's UMI and counts the capture's molecules
+  that match. It keeps each UMI's bases and changes only their order, so it is an approximate null,
+  not an exact expectation. A UMI that reads the same backwards is left out of it, since its
+  reversal is itself and a copy would count as chance.
+- The join runs over chunks of the capture's barcodes, so memory follows the chunk, not the file, and
+  each mate file is read once. It needs both files to list barcodes in sorted order and to store
+  molecules grouped by barcode, in one GEM group, each molecule once. Cell Ranger 9.0.1's molecule
+  files do; the rule checks every read and stops otherwise. CPU time grows with the molecules of the
+  capture and of all its mates.
+- Every capture's molecule file is an input of every capture's job, because which captures are mates
+  is known only once the lane-mate table exists. Adding a capture to a finished run re-runs the join
+  for every capture the setting selects.
+- The run record lists the three tables of each capture and the setting (`index_hopping_enabled`
+  and `index_hopping_libraries` among its parameters).
 
 ### References
 
@@ -632,6 +726,11 @@ says whether the module runs it, re-implements it with a check against it, or fo
 - Seurat `PercentageFeatureSet`, which the predemux filter runs for its mitochondrial share: the
   predemux cell values re-implement it, with the filter's other two values, and check the result,
   since the rule writes nothing unless the cells it keeps are exactly the filter's list.
+- DropletUtils `swappedDrops` (Griffiths and colleagues 2018, doi:10.1038/s41467-018-05083-x): the
+  index-hopping tables follow its read-majority rule loosely, recording it per molecule without
+  removing anything.
+- PhantomPurgeR (Farouni and colleagues 2020, doi:10.1038/s41467-020-16522-z): followed loosely, for
+  the same rule and for the phantom cells it names; its model of the hopping rate is not run.
 
 ## Tests
 

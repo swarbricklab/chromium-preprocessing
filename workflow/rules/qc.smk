@@ -59,6 +59,10 @@ QC_DEFAULTS = {
         "mitochondrial-contigs": ["chrM", "MT"],
         "rdna-contigs": ["GL000220.1", "KI270733.1"],
     },
+    "index-hopping": {
+        "enabled": True,
+        "libraries": "single-index",
+    },
 }
 # Numbers that fix what a column means or how a file is sampled. They are module constants and not
 # settings, so that a column name keeps one meaning in every run. Every run record lists them under
@@ -192,6 +196,23 @@ QC_TABLES = [
         "lane_mates.preprocessing.tsv", rule="qc_lane_mates", domain="run_read_group_lanes",
         absent_row_means="not_applicable",
         per_capture=False,
+    ),
+    QcTable(
+        "droplets.preprocessing.index_hopping.tsv.gz", rule="qc_index_hopping",
+        domain="droplet_candidates_sharing_a_molecule",
+        absent_row_means="see_columns",
+        capture_status="captures.preprocessing.index_hopping.index_hopping_status",
+    ),
+    QcTable(
+        "captures.preprocessing.index_hopping.tsv", rule="qc_index_hopping", domain="capture",
+        absent_row_means="not_applicable",
+        capture_status="captures.preprocessing.index_hopping.index_hopping_status",
+    ),
+    QcTable(
+        "capture_pairs.preprocessing.index_hopping.tsv", rule="qc_index_hopping",
+        domain="lane_mates_in_run",
+        absent_row_means="outside_domain",
+        capture_status="captures.preprocessing.index_hopping.index_hopping_status",
     ),
 ]
 
@@ -553,3 +574,61 @@ rule qc_lane_mates:
         "../envs/qc.yaml"
     script:
         "../scripts/qc_lane_mates.py"
+
+
+QC_INDEX_HOPPING = QC_SETTINGS["index-hopping"]
+QC_RUN_PARAMETERS["index_hopping_enabled"] = bool(QC_INDEX_HOPPING["enabled"])
+QC_RUN_PARAMETERS["index_hopping_libraries"] = str(QC_INDEX_HOPPING["libraries"])
+# The setting as the capture table records it (index_hopping_setting): off when the join is not
+# enabled, otherwise the libraries joined.
+QC_INDEX_HOPPING_SETTING = (
+    str(QC_INDEX_HOPPING["libraries"]) if QC_INDEX_HOPPING["enabled"] else "off"
+)
+
+
+def _qc_index_hopping_inputs(wildcards):
+    """
+    The capture's web summary and the run's lane-mate table always. When the setting can join the
+    capture and the run keeps BAMs (without them no lane is known): its cell list and the molecule
+    file of every capture of the run, since which captures are mates is read from the lane-mate
+    table only when the job runs.
+    """
+    inputs = {
+        "web_summary": qc_input("web_summary")(wildcards),
+        "lane_mates": str(qc_table("lane_mates.preprocessing").path),
+    }
+    if QC_INDEX_HOPPING_SETTING != "off" and QC_CREATE_BAM:
+        inputs["cell_barcodes"] = qc_input("cell_barcodes")(wildcards)
+        inputs["molecule_info"] = expand(
+            _qc_kept_outputs()["molecule_info"], capture=list(captures.index)
+        )
+    return inputs
+
+
+rule qc_index_hopping:
+    """
+    Molecules (barcode, gene, UMI) of a capture that a lane mate also holds, with the reads each
+    library gave them: per barcode, for the capture, and per lane mate. Which captures are joined
+    follows params.qc.index-hopping and the index type the web summary records. The mates are
+    the captures the lane-mate table puts on one of the capture's Gene Expression flow-cell lanes,
+    read when the job runs; every capture's molecule file is declared, so adding a capture to the
+    run re-runs this rule for every capture.
+    """
+    input:
+        unpack(_qc_index_hopping_inputs)
+    output:
+        droplets = qc_table("droplets.preprocessing.index_hopping").path,
+        capture = qc_table("captures.preprocessing.index_hopping").path,
+        pairs = qc_table("capture_pairs.preprocessing.index_hopping").path
+    log:
+        log_dir/"qc/qc_index_hopping/{capture}.log"
+    params:
+        setting = QC_INDEX_HOPPING_SETTING,
+        mode = mode,
+        create_bam = QC_CREATE_BAM,
+        umi_floor = QC_UMI_FLOOR,
+        run_captures = list(captures.index)
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_index_hopping.py"

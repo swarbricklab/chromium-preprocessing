@@ -65,4 +65,8 @@ params:
       xist-min-cp10k: 1.0
       chrY-markers: "RPS4Y1,DDX3Y,UTY,USP9Y,EIF1AY,KDM5D"
       xist-gene: "XIST"
+  # Exercise the optional diagnostics block (the multi test uses the defaults)
+  qc:
+    index-hopping:
+      libraries: all   # the three captures share a lane, so their molecules are joined
     

@@ -148,3 +148,7 @@ set-resources:
         threads: "1"
         mem: "1GB"  # measured 66 MB peak and 0.4 s of CPU over the read-group tables of 20 captures
         runtime: "10m"
+    qc_index_hopping:
+        threads: "1"
+        mem: "6GB"  # measured 2.0 to 2.6 GB peak and 203 to 242 s of CPU per capture (18 to 247 million molecules, each joined with nine lane mates of 1.0 to 1.2 billion); CPU grows by about 0.2 s per million molecules of the mates
+        runtime: "120m"

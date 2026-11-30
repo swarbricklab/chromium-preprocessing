@@ -58,6 +58,25 @@
                 }
               },
               "additionalProperties": false
+            },
+            "index-hopping": {
+              "type": "object",
+              "description": "The join of each capture's Gene Expression molecules with its lane mates', which finds molecules that index hopping copied from one library to another. The tables are written in every case, with a status.",
+              "properties": {
+                "enabled": {
+                  "description": "Join captures with their lane mates. false joins none, and every capture reads not_assessed.",
+                  "type": "boolean"
+                },
+                "libraries": {
+                  "description": "Which captures are joined: single-index joins captures whose web summary records no second index read, or does not settle the index type; all joins every capture with a lane mate in the run.",
+                  "type": "string",
+                  "enum": [
+                    "single-index",
+                    "all"
+                  ]
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
