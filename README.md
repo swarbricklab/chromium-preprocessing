@@ -551,6 +551,28 @@ unchanged. A share whose
 denominator is 0 is empty. The column dictionary gives each column's definition, numerator,
 denominator and what it is blind to.
 
+### Predemux values per cell
+
+With `predemux: true`, `droplets.preprocessing.predemux.tsv.gz` records what the predemux filter did
+to each Cell Ranger cell: the three values it tests (`n_genes_filter_tested`; `n_umi_filter_tested`;
+`share_umi_mito_pattern`, the share of UMIs in features whose name matches `mito-pattern`, with its
+numerator `n_umi_mito_pattern`), the outcome of each test taken alone (`passed`, `failed`, or
+`not_applied` when its threshold is -1) and the first test failed in the filter's order
+(`first_failed_step`: `min_genes`, `max_mito`, `min_umi`, or `none` for a cell the filter keeps).
+The genes and UMIs equal the droplet table's `n_genes` and `n_umi` for the same barcode.
+
+The filter itself keeps only its barcode list and one row of counts per capture. Adding an output
+to it would re-run it over every capture of a finished run, so this rule recomputes the values from
+the kept filtered matrix, as the filter computes them, and stops without writing the table unless
+the cells it keeps are exactly the filter's list. That check sees a difference only when it changes
+which cells are kept. A setting that keeps the same cells, such as a UMI floor below every cell
+that passes the gene test, or another `mito-pattern` while the mitochondrial test is off, goes
+unseen, so build the table with the config the filter ran with. The pattern must use forms that R
+and Python read the same way (literals, `.`, `^`, `$`, alternation, groups, quantifiers, bracket
+lists without a backslash, and a backslash only before a metacharacter); the rule refuses any other
+backslash escape, a backslash inside a bracket list, `[:`, `[.`, `[=` and `(?`. The thresholds are
+not repeated on each row. With `predemux: false` the table is not built.
+
 ### References
 
 A table that follows a published tool says so in its section. Each line below names the tool and
@@ -558,6 +580,9 @@ says whether the module runs it, re-implements it with a check against it, or fo
 
 - Cell Ranger 9.0.1 (10x Genomics): every table reads the files Cell Ranger keeps, and the module
   runs none of Cell Ranger's code unless a line below says so.
+- Seurat `PercentageFeatureSet`, which the predemux filter runs for its mitochondrial share: the
+  predemux cell values re-implement it, with the filter's other two values, and check the result,
+  since the rule writes nothing unless the cells it keeps are exactly the filter's list.
 
 ## Tests
 
