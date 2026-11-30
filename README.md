@@ -483,7 +483,7 @@ not a table and has no rows in the column dictionary.
 | `consumer_commit` | `params.qc.provenance.consumer-commit`, empty when not set |
 | `capture_id`, `mode` | the capture and `count` or `multi` |
 | `tools.cellranger` | version, chemistry and reference hashes from the molecule file's `metrics_json`, checked against the raw matrix's `software_version` and `chemistry_description` attributes |
-| `parameters` | the UMI floor, whether predemux and BAMs are on, the predemux thresholds when predemux is on, and every further setting a table's rows depend on (for the sequencing-layout tables: the number of leading records and the mitochondrial and ribosomal-DNA contig names) |
+| `parameters` | the UMI floor, whether predemux and BAMs are on, the predemux thresholds when predemux is on, and every further setting a table's rows depend on (for the sequencing-layout tables: the number of leading records and the mitochondrial and ribosomal-DNA contig names; for the droplet table: the gene-set patterns, the number of top genes and the sex markers) |
 | `inputs` | an identity for each kept file the diagnostics read (below) |
 | `tables` | per table: `n_rows`, `domain`, `absent_row_means`, `capture_status` (the capture's value of the status column the table's `QC_TABLES` line names, or `assessed` when it names none) and `sha256` of the decompressed content. Each table's header is checked against the column dictionary before the record is written |
 | `run_id` | the first 16 hex digits of the sha256 of `module`, `units_version`, `capture_id`, `mode`, `tools`, `parameters` and `inputs`, without the skipped keys |
@@ -716,6 +716,70 @@ How the join works, and what it cannot see:
 - The run record lists the three tables of each capture and the setting (`index_hopping_enabled`
   and `index_hopping_libraries` among its parameters).
 
+### Gene shares and sex markers
+
+The droplet table also gives, for every droplet candidate, cell or not, the standard quality
+covariates with fixed definitions. All come from the raw matrix's Gene Expression features, and a
+share is empty when the barcode has no UMI.
+
+| Columns | What they count |
+|---------|-----------------|
+| `n_umi_mitochondrial`, `share_umi_mitochondrial` | UMIs on the mitochondrial gene set (default `^MT-`) |
+| `n_umi_ribosomal_protein`, `share_umi_ribosomal_protein` | UMIs on ribosomal-protein genes (default `^RP[LS](\d+[ALXY]*\d*\|P\d\|A)$`) |
+| `n_umi_haemoglobin`, `share_umi_haemoglobin` | UMIs on haemoglobin genes (default `^HB[ABDEGMQZ]\d*$`) |
+| `n_umi_malat1`, `share_umi_malat1` | UMIs on MALAT1 (default `^MALAT1$`), a stand-in for nuclear content |
+| `share_umi_top_genes` | the share of UMIs in the barcode's 50 most abundant genes (the module constant `top_genes`); a barcode with 50 genes or fewer has 1, and genes tied at the 50th count add the same whichever is taken |
+| `n_umi_x_marker`, `n_umi_chry_markers`, `n_chry_markers_detected` | UMIs on the sex typing's X-inactivation gene, UMIs summed over its chrY genes, and the chrY genes with a UMI |
+
+A gene set is every Gene Expression feature whose name its pattern matches with Python's `re.search`
+(case-sensitive, anywhere in the name unless anchored). Patterns are set under
+`params.qc.reference.gene-sets` (`mitochondrial`, `ribosomal-protein`, `haemoglobin`, `malat1`); the
+column names stay fixed. A gene matched by two sets counts in both. On GRCh38-2020-A the defaults
+select:
+
+- mitochondrial: the 13 protein-coding genes of chrM. The reference has no gene for mitochondrial
+  ribosomal RNA or tRNA, so their reads are mapped and never counted, and this share is a share of
+  13 mRNAs;
+- ribosomal protein: the 87 genes named RPL or RPS followed by a number (with paralogs such as
+  RPL3L, RPL36AL, RPS4X and RPS4Y1), RPLP0 to RPLP2 and RPSA. Not the RPS6K kinases, RPS19BP1 or
+  lncRNA and readthrough genes such as RPL34-AS1 and RPS10-NUDT3, and not ribosomal RNA. UBA52 and
+  FAU, which also encode ribosomal proteins, are not in the default; RPS27A is;
+- haemoglobin: HBA1, HBA2, HBB, HBD, HBE1, HBG1, HBG2, HBM, HBQ1 and HBZ; not HBEGF, HBP1 or HBS1L;
+- MALAT1.
+
+`params.qc.reference.gene-sets.mitochondrial` is a setting of its own. The predemux filter's
+`params.predemux.mito-pattern` is read by R (Seurat's `PercentageFeatureSet`), whose regular
+expressions differ from Python's for some constructs (R's default `grep` rejects a lookahead such as
+`(?!-)`, which Python reads). With both at `^MT-` the two select the same genes, and for a Cell
+Ranger cell `100 * n_umi_mitochondrial / n_umi` is the filter's `percent.mt`. If the two settings
+differ, the droplet table and the filter measure different gene sets, and each run record lists both
+patterns.
+
+The sex markers are the sex typing's own settings, `params.predemux.sex.xist-gene` (default XIST)
+and `params.predemux.sex.chrY-markers` (default RPS4Y1, DDX3Y, UTY, USP9Y, EIF1AY, KDM5D, as
+comma-separated text or a list), read whether or not predemux is on. A marker is the first feature
+with exactly its name, as the sex typing counts it; a second feature with the same name is not
+counted, and the rule log names such a marker. For a predemux cell, `n_umi_x_marker` and
+`n_umi_chry_markers` equal `xist_counts` and `chrY_counts` in `sex_calls.csv`. RPS4Y1 is in the
+default ribosomal-protein set too. Each marker gene's count is in a sibling table,
+`summary/qc/<capture>/droplets.preprocessing.sex_markers.tsv.gz`, keyed `capture_id`, `barcode` and
+`gene_id`, with `sex_marker_gene_name`, `sex_marker_set` (`x_marker` or `chry_marker`) and
+`n_umi_on_sex_marker`. It has a row only for a droplet candidate and marker gene with at least one
+UMI, so a missing pair is 0. `sex_calls.csv` and the sex typing do not change.
+A chrY marker that the reference lacks has no row either, as a marker with no UMI has none: only the
+rule log names it.
+
+A gene set whose pattern matches no feature, an X marker the reference lacks, or a chrY list none of
+whose genes it holds stops the rule before it reads the molecule file, so a zero is never written for
+a set the reference does not have. A chrY marker that is absent while others are present is named in
+the rule log and adds nothing. The defaults are for human references. For a mouse reference set all
+four patterns and the sex markers: gene names differ in case (the predemux settings note `^mt-` and
+`Xist`) and in form (haemoglobin genes such as Hba-a1 and Hbb-bs), and RPS4Y1 has no mouse
+counterpart.
+
+The run record lists the four patterns, the number of top genes and the markers under `parameters`
+(`reference_gene_sets`, `top_genes`, `sex_markers`).
+
 ### References
 
 A table that follows a published tool says so in its section. Each line below names the tool and
@@ -731,6 +795,9 @@ says whether the module runs it, re-implements it with a check against it, or fo
   removing anything.
 - PhantomPurgeR (Farouni and colleagues 2020, doi:10.1038/s41467-020-16522-z): followed loosely, for
   the same rule and for the phantom cells it names; its model of the hopping rate is not run.
+- cellXY `classifySex` (documentation and source; no paper): the predemux sex typing takes it as its
+  design reference and computes its own call from XIST and the chrY genes. The droplet table's
+  sex-marker counts follow it loosely and call no sex.
 
 ## Tests
 

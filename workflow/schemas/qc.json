@@ -38,6 +38,33 @@
               "type": "object",
               "description": "Every setting that names a gene or a contig, so a run on another genome or species edits this block. Two settings of the predemux filter also name genes and stay with it: params.predemux.mito-pattern and the sex markers of params.predemux.sex.",
               "properties": {
+                "gene-sets": {
+                  "description": "Patterns of the droplet table's four gene sets: a Python regular expression per set, matched with re.search against each Gene Expression feature's name (case-sensitive; anchor it with ^ and $ to match whole names). A set left out keeps its default, which is for human references. A pattern that matches no feature stops the rule. The mitochondrial pattern is apart from params.predemux.mito-pattern.",
+                  "type": "object",
+                  "properties": {
+                    "mitochondrial": {
+                      "description": "Pattern of the mitochondrial genes.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "ribosomal-protein": {
+                      "description": "Pattern of the ribosomal-protein genes.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "haemoglobin": {
+                      "description": "Pattern of the haemoglobin genes.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "malat1": {
+                      "description": "Pattern of MALAT1.",
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "additionalProperties": false
+                },
                 "mitochondrial-contigs": {
                   "description": "Contig names counted as mitochondrial in the BAM index shares of the sequencing-layout table; names absent from the BAM header are ignored.",
                   "type": "array",
