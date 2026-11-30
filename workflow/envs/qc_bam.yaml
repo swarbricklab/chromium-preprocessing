@@ -1,0 +1,14 @@
+# Environment for the diagnostics (qc) rules that read BAM files: headers, indexes and leading
+# records. pysam reads them; numpy and pandas are what the shared table writer needs.
+#
+# Kept apart from qc.yaml and the other env files, so adding or changing it marks no existing rule
+# for a re-run (Snakemake's software-env trigger).
+name: qc_bam
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python =3.12
+  - pysam =0.22
+  - numpy =2.1
+  - pandas =2.2

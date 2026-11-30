@@ -140,4 +140,11 @@ set-resources:
     qc_predemux_cell_values:
         threads: "1"
         mem: "6GB"  # measured 0.1 to 1.8 GB peak and under 4 s of CPU on 21 filtered matrices of 1 to 109 MB
+    qc_sequencing_layout:
+        threads: "1"
+        mem: "1GB"  # measured at most 99 MB peak and 1.8 s of CPU per capture, BAMs of 3.4 to 147 GB (headers, indexes, 200,000 records each)
+        runtime: "10m"
+    qc_lane_mates:
+        threads: "1"
+        mem: "1GB"  # measured 66 MB peak and 0.4 s of CPU over the read-group tables of 20 captures
         runtime: "10m"

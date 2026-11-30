@@ -33,6 +33,31 @@
                 }
               },
               "additionalProperties": false
+            },
+            "reference": {
+              "type": "object",
+              "description": "Every setting that names a gene or a contig, so a run on another genome or species edits this block. Two settings of the predemux filter also name genes and stay with it: params.predemux.mito-pattern and the sex markers of params.predemux.sex.",
+              "properties": {
+                "mitochondrial-contigs": {
+                  "description": "Contig names counted as mitochondrial in the BAM index shares of the sequencing-layout table; names absent from the BAM header are ignored.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                },
+                "rdna-contigs": {
+                  "description": "Contig names counted as ribosomal DNA in the BAM index shares of the sequencing-layout table; names absent from the BAM header are ignored.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
