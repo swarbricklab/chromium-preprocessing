@@ -35,6 +35,8 @@ jobs:
             yte
             pandas
             jsonschema
+            h5py
+            scipy
           condarc: |
             channels:
               - conda-forge
@@ -42,6 +44,13 @@ jobs:
 
       - name: Touch placeholder inputs
         run: bash .tests/ci/setup_placeholders.sh
+
+      # The table check's negative controls and the diagnostics helpers' tests need no data.
+      - name: Diagnostics tables (check self-test and helper tests)
+        run: |
+          python workflow/scripts/check_qc_tables.py --self-test
+          python .tests/unit/test_qc_io.py
+          python .tests/unit/test_qc_settings.py
 
       # The workflow profile is YTE-templated and reads $WORKFLOW_ROOT; the
       # cellranger rules reference {resources.jobmode}, normally supplied by the

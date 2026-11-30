@@ -90,6 +90,10 @@
               "type": "boolean",
               "description": "If true, aggregation is enabled."
             },
+            "qc": {
+              "type": "boolean",
+              "description": "If true, the diagnostics tables are written under summary/qc/."
+            },
             "annotate": {
               "type": "boolean",
               "description": "If true, annotation is performed."

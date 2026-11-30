@@ -35,6 +35,7 @@ params:
     aggr: false
     annotate: true
     predemux: true
+    qc: true
   gene-expression:
     create-bam: true
     no-secondary: false

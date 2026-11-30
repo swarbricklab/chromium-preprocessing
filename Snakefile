@@ -18,7 +18,7 @@ log_dir=Path(config['outs']['logs'])
 # (e.g. ocm) can then be added without breaking configs written before they
 # existed. Keep this list in sync with the flags consumed across the rules.
 _extras = config.setdefault('params', {}).setdefault('extras', {})
-for _flag in ('hto', 'ocm', 'aggr', 'predemux', 'annotate'):
+for _flag in ('hto', 'ocm', 'aggr', 'predemux', 'annotate', 'qc'):
     _extras.setdefault(_flag, False)
 
 include: 'workflow/rules/preflight.smk'
@@ -99,6 +99,12 @@ if config['params']['extras']['predemux']:
     include: 'workflow/rules/predemux.smk'
     targets.extend(predemux_targets())
     validate(config, "workflow/schemas/predemux.json")
+
+# Optionally write the diagnostics tables (count and ordinary multi only; see qc.smk)
+if config['params']['extras']['qc']:
+    validate(config, "workflow/schemas/qc.json")
+    include: 'workflow/rules/qc.smk'
+    targets.extend(qc_targets())
 
 # Optionally use 'cellranger annotate' to assign cell type labels
 if config['params']['extras']['annotate']:

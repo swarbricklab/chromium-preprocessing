@@ -120,3 +120,8 @@ set-resources:
         threads: "1"
         mem: "500MB"
         runtime: "10m"
+    # Diagnostics (qc) rules
+    qc_umi_bins:
+        threads: "1"
+        mem: "8GB"  # measured 3.5 GB peak and 66 s on a raw matrix of 3.1 million barcodes
+        runtime: "20m"

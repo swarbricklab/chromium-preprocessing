@@ -96,6 +96,10 @@
             "predemux": {
               "type": "boolean",
               "description": "If true, predemux cell filtering is enabled."
+            },
+            "qc": {
+              "type": "boolean",
+              "description": "If true, the diagnostics tables are written under summary/qc/ (not for HTO or OCM runs)."
             }
           },
           "required": []

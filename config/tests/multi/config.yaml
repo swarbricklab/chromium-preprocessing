@@ -40,6 +40,7 @@ params:
     annotate: true
     hto: false
     predemux: true
+    qc: true
   gene-expression:
     create-bam: true
     no-secondary: false
