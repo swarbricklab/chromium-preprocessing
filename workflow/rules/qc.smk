@@ -81,6 +81,9 @@ QC_DEFAULTS = {
         "enabled": True,
         "libraries": "single-index",
     },
+    "cell-calling": {
+        "enabled": False,
+    },
 }
 # Numbers that fix what a column means or how a file is sampled. They are module constants and not
 # settings, so that a column name keeps one meaning in every run. Every run record lists them under
@@ -117,6 +120,10 @@ QC_SUPPORTED_MODE = not (
 QC_PREDEMUX = bool(config["params"]["extras"].get("predemux", False))
 QC_CREATE_BAM = bool(config["params"]["gene-expression"].get("create-bam", True))
 QC_UMI_FLOOR = int(QC_SETTINGS["umi-floor"])
+QC_CELL_CALLING = bool(QC_SETTINGS["cell-calling"]["enabled"])
+# The Cell Ranger module of the Cell Ranger rules. Not an f-string inside envmodules: Snakemake 7.32.4
+# on Python 3.12 splits one there into two module names.
+QC_CELLRANGER_MODULE = "cellranger/{}".format(config["modules"]["cellranger"])
 QC_DICTIONARY = Path(workflow.basedir) / "workflow" / "schemas" / "qc_columns.tsv"
 
 
@@ -315,6 +322,8 @@ QC_TABLES = [
     QcTable("genes.preprocessing.ambient_rank_window.tsv.gz", rule="qc_droplets", domain="gene_expression_genes_of_assessed_profiles", absent_row_means="outside_domain", capture_status="captures.preprocessing.ambient_rank_window.ambient_rank_window_profile_status"),
     QcTable("captures.preprocessing.ambient_rank_window.tsv", rule="qc_droplets", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.ambient_rank_window.ambient_rank_window_profile_status"),
     QcTable("captures.preprocessing.tsv", rule="qc_captures", domain="capture", absent_row_means="not_applicable"),
+    QcTable("droplets.preprocessing.cell_calling.tsv.gz", rule="qc_cell_calling", domain="barcodes_considered_by_cell_calling", absent_row_means="outside_domain", capture_status="captures.preprocessing.cell_calling.cell_calling_status", enabled=QC_CELL_CALLING),
+    QcTable("captures.preprocessing.cell_calling.tsv", rule="qc_cell_calling", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.cell_calling.cell_calling_status", enabled=QC_CELL_CALLING),
 ]
 
 
@@ -864,3 +873,41 @@ rule qc_cohort_copy:
         "../envs/qc.yaml"
     script:
         "../scripts/qc_cohort_copy.py"
+
+
+# --- Cell-calling values ---------------------------------------------------------------------------
+# Optional (params.qc.cell-calling.enabled). Its two tables are registered in QC_TABLES above, so
+# the capture row gets its cohort copy like every other.
+QC_RUN_PARAMETERS["cell_calling_enabled"] = QC_CELL_CALLING
+
+
+rule qc_cell_calling:
+    """
+    Why Cell Ranger called each barcode a cell: Cell Ranger's own cell-calling stage
+    (FILTER_BARCODES) run again on the kept raw matrix, under the Python that ships with Cell
+    Ranger and with its env.json applied, one fresh process per capture. Optional
+    (params.qc.cell-calling.enabled), because it runs Cell Ranger's internal code: a run that fails a
+    precondition of the replay (another Cell Ranger version, a multi run, a forced or expected
+    cell count, among others) gets the status precondition_not_met and no values. The rule stops
+    when the replay's cells differ from the kept cells. Cell Ranger is found on PATH, from the
+    environment module the Cell Ranger rules load.
+    """
+    input:
+        raw_matrix = qc_input("raw_matrix"),
+        molecule_info = qc_input("molecule_info"),
+        cell_barcodes = qc_input("cell_barcodes"),
+        # ancient(): a folder input is timed by the folder itself, so a re-checkout or a file
+        # added to the reference would re-plan this rule; the reference precondition compares
+        # the hashes of its reference.json instead.
+        reference = ancient(config["ref"]["gene-expression"])
+    output:
+        droplets = qc_table("droplets.preprocessing.cell_calling").path,
+        captures = qc_table("captures.preprocessing.cell_calling").path
+    log:
+        log_dir/"qc/qc_cell_calling/{capture}.log"
+    conda:
+        "../envs/qc.yaml"
+    envmodules:
+        QC_CELLRANGER_MODULE
+    script:
+        "../scripts/qc_cell_calling.py"
