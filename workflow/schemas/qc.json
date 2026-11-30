@@ -18,6 +18,21 @@
               "description": "Gene Expression UMIs at or above which a barcode is a droplet candidate by depth. It is also an edge of the UMI bins.",
               "type": "integer",
               "minimum": 1
+            },
+            "provenance": {
+              "type": "object",
+              "description": "Where the run records' provenance comes from.",
+              "properties": {
+                "consumer-commit": {
+                  "description": "Commit of the consumer repository, written as consumer_commit in each run record (run.json).",
+                  "type": "string"
+                },
+                "input-digests": {
+                  "description": "Path of a tab-separated table with the columns capture_id, path and digest: a digest per kept file (path relative to outs.results), such as the DVC object md5, written as given into the run records. Empty names no table.",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

@@ -50,6 +50,7 @@ jobs:
         run: |
           python workflow/scripts/check_qc_tables.py --self-test
           python .tests/unit/test_qc_io.py
+          python .tests/unit/test_qc_run_record.py
           python .tests/unit/test_qc_settings.py
 
       # The workflow profile is YTE-templated and reads $WORKFLOW_ROOT; the

@@ -463,6 +463,67 @@ runs its negative controls.
 | `predemux: false` or `create-bam: false` | built; a column that needs the missing input is empty, with a status |
 | HTO or OCM | not built (`unsupported_mode`) |
 
+### Run record (`run.json`)
+
+Each capture gets `<results>/summary/qc/<capture>/run.json`, written after its tables, and the cohort
+gets `<results>/summary/qc/run.json`. A record says what the tables were built from, so two runs of
+one capture can be told apart before their tables are stacked. It is JSON with sorted keys, an
+indent of two spaces and no time stamp, so a rerun on the same inputs writes the same bytes. It is
+not a table and has no rows in the column dictionary.
+
+| Field | What it holds |
+|-------|---------------|
+| `module`, `units_version` | `chromium-preprocessing` and the version of the table conventions |
+| `git_commit`, `git_commit_status`, `git_dirty` | the commit at HEAD of the module checkout; `git_commit_status` is `read`, or says why the commit is empty (`not_a_git_checkout`, `git_unavailable`); `git_dirty` is `true` when a tracked file differs from that commit, `false` when none does and `null` when the commit was not read |
+| `code_sha256` | one digest over the diagnostics rules, scripts and schemas of the checkout: equal for two checkouts that would write the same tables, whatever their commits |
+| `dictionaries` | for each dictionary the tables are checked against: its version and `content_sha256` |
+| `consumer_commit` | `params.qc.provenance.consumer-commit`, empty when not set |
+| `capture_id`, `mode` | the capture and `count` or `multi` |
+| `tools.cellranger` | version, chemistry and reference hashes from the molecule file's `metrics_json`, checked against the raw matrix's `software_version` and `chemistry_description` attributes |
+| `parameters` | the UMI floor, whether predemux and BAMs are on, and the predemux thresholds when predemux is on |
+| `inputs` | an identity for each kept file the diagnostics read (below) |
+| `tables` | per table: `n_rows`, `domain`, `absent_row_means`, `capture_status` (the capture's value of the status column the table's `QC_TABLES` line names, or `assessed` when it names none) and `sha256` of the decompressed content. Each table's header is checked against the column dictionary before the record is written |
+| `run_id` | the first 16 hex digits of the sha256 of `module`, `units_version`, `capture_id`, `mode`, `tools`, `parameters` and `inputs`, without the skipped keys |
+
+`parameters` also lists the module's constants, `QC_CONSTANTS` in `workflow/rules/qc.smk`: numbers
+that fix what a column means or how a file is sampled, which are not settings.
+
+An input's identity depends on the file:
+
+- a barcode list: `n_rows` and `barcode_axis_sha256`, which equals `zcat barcodes.tsv.gz | sha256sum`, so a reordered list or a list without the `-1` suffix gets another digest with the same count;
+- the raw matrix: dimensions, `n_entries`, digests of its barcode axis and its feature axis (id, name and type, built as `features.tsv.gz` lists them) and `matrix_sha256` over its stored entries;
+- the molecule file: `n_molecules` and `molecules_sha256` over its barcode, GEM group, library, feature, UMI, UMI type and read count arrays;
+- a BAM: its read-group ids, library types and reference list, from the header only;
+- the metrics CSV: `n_rows` and `content_sha256`;
+- the web summary: `file_identity` only, since Cell Ranger's page differs between runs.
+
+Values that differ between two Cell Ranger runs of the same data, or between clones, sit under
+`file_identity`: sizes, whole-file digests, the BAM header's digest (a header can hold samtools'
+command line with absolute temporary paths) and any object digest the consumer supplies. A multi
+molecule file stores a hash of its multi config (`multi_config_sha`), and that config holds absolute
+paths, so the record does not copy the hash. `compare_to_golden.py` compares a `run.json` in
+`summary/qc/` or `summary/qc/<capture>/` as JSON and skips `git_commit`, `git_commit_status`,
+`git_dirty`, `code_sha256`, `dictionaries`, `consumer_commit` and `file_identity` at any depth
+(`RUN_RECORD_SKIPPED_KEYS`). The first five are functions of the checkout's tracked files, so a
+golden copy of them would test nothing, and a reworded dictionary row would otherwise fail the
+comparison.
+
+The cohort record lists each capture's `run_id`, `git_commit`, a digest of the record's compared
+content (tables included) and the record's file digest, so a capture rebuilt by another commit
+shows, and the cohort tables with their rows, domains and digests. Its own `run_id` covers
+`module`, `units_version`, `mode`, `parameters` and each capture's `run_id`, so like a capture's it
+leaves out the tables.
+
+A copy of the column dictionary is written beside the cohort record,
+`<results>/summary/qc/qc_columns.tsv`, and the record names it, so the tables travel with the
+definitions they were written under. The golden comparison compares the copy with the checkout's
+own dictionary.
+
+`params.qc.provenance.input-digests` may name a tab-separated table with the columns `capture_id`,
+`path` (a kept file, relative to `outs.results`) and `digest`, such as the md5 DVC stores for each
+file. Each digest is written as given under that input's `file_identity.object_digest`. No BAM is
+read in full to compute one.
+
 ### References
 
 A table that follows a published tool says so in its section. Each line below names the tool and
