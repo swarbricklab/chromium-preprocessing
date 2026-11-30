@@ -86,6 +86,42 @@
               },
               "additionalProperties": false
             },
+            "ambient": {
+              "type": "object",
+              "description": "The ambient profile over a window of UMI ranks.",
+              "properties": {
+                "rank-window": {
+                  "description": "Ranks of the ambient profile's window, with barcodes ordered by Gene Expression UMIs, most first, and ties broken by barcode. auto takes the ranks Cell Ranger 9.0.1 uses for the capture's chemistry: 45001 to 90000, or 80001 to 160000 for HT, 3' v4 and 5' v3, or 4501 to 9000 for 3' v3 LT. Otherwise first-rank to last-rank, counted from 1 and both included.",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "auto"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "first-rank": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "last-rank": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      },
+                      "required": [
+                        "first-rank",
+                        "last-rank"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
             "index-hopping": {
               "type": "object",
               "description": "The join of each capture's Gene Expression molecules with its lane mates', which finds molecules that index hopping copied from one library to another. The tables are written in every case, with a status.",

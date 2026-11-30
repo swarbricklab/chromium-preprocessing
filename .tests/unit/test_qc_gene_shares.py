@@ -307,14 +307,16 @@ def test_end_to_end_writes_two_checked_deterministic_tables():
         ]
         header, *rows = gzip.decompress(first[0]).decode("utf-8").splitlines()
         header = header.split("\t")
-        new = header[header.index("n_umi_mitochondrial"):]
+        # The 12 gene-share and sex-marker columns; later groups append theirs after them.
+        start = header.index("n_umi_mitochondrial")
+        new = header[start : start + 12]
         assert new == [
             "n_umi_mitochondrial", "share_umi_mitochondrial", "n_umi_ribosomal_protein",
             "share_umi_ribosomal_protein", "n_umi_haemoglobin", "share_umi_haemoglobin", "n_umi_malat1",
             "share_umi_malat1", "share_umi_top_genes", "n_umi_x_marker", "n_umi_chry_markers",
             "n_chry_markers_detected",
         ]
-        values = {row.split("\t")[1]: row.split("\t")[len(header) - len(new):] for row in rows}
+        values = {row.split("\t")[1]: row.split("\t")[start : start + len(new)] for row in rows}
         assert values["AAAA-1"] == ["4", "0.190476", "3", "0.142857", "1", "0.047619", "5", "0.238095", "1", "0", "3", "2"]
         assert values["CCCC-1"] == ["0", "", "0", "", "0", "", "0", "", "", "0", "0", "0"]
         assert values["GGGG-1"] == ["0", "0", "0", "0", "0", "0", "0", "0", "0.933333", "20", "0", "0"]

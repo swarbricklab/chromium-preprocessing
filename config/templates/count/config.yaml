@@ -98,6 +98,9 @@ params:
   #       malat1: '^MALAT1$'
   #     mitochondrial-contigs: [chrM, MT]       # contigs counted as mitochondrial in the BAM index shares
   #     rdna-contigs: [GL000220.1, KI270733.1]  # contigs counted as ribosomal DNA (unplaced GRCh38 contigs)
+  #   ambient:
+  #     rank-window: auto       # Cell Ranger's ranks for the chemistry (45001 to 90000 for 3' v3), or
+  #                             # first-rank and last-rank (counted from 1, both included) beneath it
   #   index-hopping:
   #     enabled: true           # join each capture's molecules with its lane mates' (index hopping)
   #     libraries: single-index # single-index or all: which captures are joined

@@ -37,6 +37,15 @@ A chrY marker absent while others are present, and a marker name held by more th
 logged once. Each marker gene's count goes to a sibling table,
 droplets.preprocessing.sex_markers.tsv.gz, keyed (capture_id, barcode, gene_id), with a row only for
 a droplet candidate and marker gene with at least one UMI (build_sex_marker_table).
+
+Ambient profile. qc_ambient.py builds a descriptive profile of the capture's ambient RNA from the raw matrix's
+barcodes at a stated window of UMI ranks (the bounds Cell Ranger 9.0.1 uses for the capture's chemistry,
+read from the molecule file, or params.qc.ambient.rank-window), with ties broken by barcode. load_capture()
+builds it once (Capture.ambient). The droplet table gains each barcode's UMIs on the profile's N commonest
+genes (the module constant ambient_commonest_genes) with their share, whether the barcode is in the window, and the
+profile's status; two sibling tables hold each gene's UMIs and rank in the profile
+(genes.preprocessing.ambient_rank_window.tsv.gz) and the capture's window and profile values
+(captures.preprocessing.ambient_rank_window.tsv).
 """
 
 import collections
@@ -46,6 +55,7 @@ import re
 import numpy as np
 import pandas as pd
 
+import qc_ambient
 from qc_io import (
     GENE_EXPRESSION,
     STATUS_ASSESSED,
@@ -88,8 +98,8 @@ Selection = collections.namedtuple("Selection", "gene_set_masks markers marker_c
 Capture = collections.namedtuple(
     "Capture",
     "capture_id barcodes matrix gex_umis molecule_sums is_cell is_predemux umi_floor rows settings "
-    "selection",
-    defaults=(None, None),
+    "selection ambient",
+    defaults=(None, None, None),
 )
 Capture.__doc__ = """One capture's inputs, each read once.
 
@@ -99,7 +109,8 @@ molecule_sums: MoleculeSums aligned to barcodes; is_cell: Cell Ranger cell, per 
 is_predemux: kept by predemux, per raw-matrix barcode, or None when predemux is off; umi_floor: the
 UMI floor; rows: positions in the raw matrix of the table's rows (the droplet candidates); settings:
 the rule's settings that change values (check_settings), or None; selection: the gene sets and sex
-markers resolved against the capture's features (Selection), or None without settings.
+markers resolved against the capture's features (Selection), or None without settings; ambient: the
+ambient profile (qc_ambient.AmbientProfile), built when there are settings, else None.
 """
 
 
@@ -217,9 +228,12 @@ def membership(raw_index, listed, what):
 
 
 def check_settings(settings):
-    """The settings of the gene shares and sex markers, checked: {"gene_sets": {key: pattern} with
-    exactly the keys of GENE_SETS, "top_genes": int >= 1, "sex_markers": {"x_marker": name,
-    "chry_markers": [names]}}. Repeated chrY markers count once."""
+    """The settings of the gene shares, sex markers and ambient profile, checked: {"gene_sets": {key:
+    pattern} with exactly the keys of GENE_SETS, "top_genes": int >= 1, "sex_markers": {"x_marker":
+    name, "chry_markers": [names]}, "ambient_commonest_genes": int >= 1, "ambient_rank_window": None or
+    {"first_rank": int, "last_rank": int}}. Repeated chrY markers count once. The two ambient profile
+    values may be left out: the rule passes both, and a caller that leaves them out gets 20 commonest genes
+    and the chemistry's window."""
     if settings is None:
         raise ValueError("the gene shares and sex markers need settings (check_settings)")
     gene_sets = dict(settings["gene_sets"])
@@ -249,10 +263,15 @@ def check_settings(settings):
         raise ValueError("the sex markers need an X marker and at least one chrY marker")
     if x_marker in chry:
         raise ValueError(f"the X marker {x_marker} is also listed as a chrY marker")
+    ambient_commonest_genes = int(settings.get("ambient_commonest_genes", qc_ambient.COMMONEST_GENES_DEFAULT))
+    if ambient_commonest_genes < 1:
+        raise ValueError(f"ambient_commonest_genes must be at least 1, got {ambient_commonest_genes}")
     return {
         "gene_sets": gene_sets,
         "top_genes": top_genes,
         "sex_markers": {"x_marker": x_marker, "chry_markers": chry},
+        "ambient_commonest_genes": ambient_commonest_genes,
+        "ambient_rank_window": qc_ambient.check_rank_window(settings.get("ambient_rank_window")),
     }
 
 
@@ -298,12 +317,21 @@ def load_capture(
     if is_predemux is not None:
         in_domain |= is_predemux
     rows = np.flatnonzero(in_domain)
-    selection = None
+    selection = ambient = None
     if settings is not None:
         selection = Selection(
             gene_set_masks=gene_set_masks,
             markers=markers,
             marker_counts=marker_umis(matrix, markers, rows),
+        )
+        ambient = qc_ambient.build_profile(
+            matrix.counts,
+            gex_umis,
+            barcodes,
+            matrix.features["gene_id"].to_numpy(),
+            qc_ambient.read_chemistry(molecule_info),
+            settings["ambient_rank_window"],
+            settings["ambient_commonest_genes"],
         )
     return Capture(
         capture_id=capture_id,
@@ -317,6 +345,7 @@ def load_capture(
         rows=rows,
         settings=settings,
         selection=selection,
+        ambient=ambient,
     )
 
 
@@ -569,6 +598,20 @@ def add_sex_marker_columns(capture):
     }
 
 
+def _ambient(capture):
+    if capture.ambient is None:
+        raise ValueError("the ambient RNA columns need settings (load_capture(settings=))")
+    return capture.ambient
+
+
+def add_ambient_columns(capture):
+    """UMIs on the ambient profile's commonest genes and their share, membership of the profile's rank
+    window, and the profile's status (qc_ambient.droplet_columns)."""
+    return qc_ambient.droplet_columns(
+        _ambient(capture), capture.matrix.counts, capture.gex_umis, capture.rows
+    )
+
+
 # A new group of columns appends its add_<group>_columns function here.
 COLUMN_GROUPS = [
     add_key_columns,
@@ -579,6 +622,7 @@ COLUMN_GROUPS = [
     add_gene_set_columns,
     add_top_genes_columns,
     add_sex_marker_columns,
+    add_ambient_columns,
 ]
 
 
@@ -627,6 +671,32 @@ def build_sex_marker_table(capture, dictionary=None):
     return table[order]
 
 
+def _in_dictionary_order(table, name, dictionary=None):
+    dictionary = read_dictionary() if dictionary is None else dictionary
+    order = [c.column for c in dictionary[name]]
+    if set(order) != set(table.columns):
+        raise ValueError(
+            f"columns built {sorted(table.columns)} differ from the dictionary's {sorted(order)}"
+        )
+    return table[order]
+
+
+def build_ambient_gene_table(capture, dictionary=None):
+    """The ambient profile's gene table of one capture: one row per Gene Expression gene of the raw
+    matrix, with zeros for the genes that have no UMI in the profile's rank window (no row when the
+    profile is not assessed)."""
+    table = qc_ambient.gene_table(capture.capture_id, _ambient(capture), capture.matrix.features)
+    return _in_dictionary_order(table, qc_ambient.GENE_TABLE, dictionary)
+
+
+def build_ambient_capture_table(capture, dictionary=None):
+    """The capture's ambient profile row. The profile's mitochondrial genes are the droplet table's
+    mitochondrial gene set."""
+    mitochondrial = _selection(capture).gene_set_masks["mitochondrial"]
+    table = qc_ambient.capture_table(capture.capture_id, _ambient(capture), mitochondrial)
+    return _in_dictionary_order(table, qc_ambient.CAPTURE_TABLE, dictionary)
+
+
 def main(
     molecule_info,
     raw_matrix,
@@ -637,6 +707,8 @@ def main(
     umi_floor,
     settings=None,
     sex_markers_output=None,
+    ambient_genes_output=None,
+    ambient_capture_output=None,
 ):
     capture = load_capture(
         capture_id,
@@ -659,6 +731,25 @@ def main(
             n_marker_rows,
             sex_markers_output,
         )
+    if ambient_genes_output is not None:
+        n_gene_rows = write_table(build_ambient_gene_table(capture), ambient_genes_output, qc_ambient.GENE_TABLE)
+        ambient = capture.ambient
+        logging.info(
+            "%s: ambient rank window %d to %d (%s, chemistry %r), %d barcodes, %d UMIs, status %s; "
+            "%d genes written to %s",
+            capture_id,
+            ambient.window.first_rank,
+            ambient.window.last_rank,
+            ambient.bounds_source,
+            ambient.chemistry,
+            int(ambient.window.in_window.sum()),
+            int(ambient.gene_umis.sum()),
+            ambient.status,
+            n_gene_rows,
+            ambient_genes_output,
+        )
+    if ambient_capture_output is not None:
+        write_table(build_ambient_capture_table(capture), ambient_capture_output, qc_ambient.CAPTURE_TABLE)
     at_floor = capture.gex_umis >= capture.umi_floor
     logging.info(
         "%s: %d raw-matrix barcodes, %d with a Gene Expression UMI; Gene Expression UMIs agree "
@@ -706,6 +797,10 @@ if "snakemake" in globals():
             "gene_sets": dict(snakemake.params.gene_sets),
             "top_genes": snakemake.params.top_genes,
             "sex_markers": dict(snakemake.params.sex_markers),
+            "ambient_commonest_genes": snakemake.params.ambient_commonest_genes,
+            "ambient_rank_window": snakemake.params.ambient_rank_window,
         },
         sex_markers_output=snakemake.output.sex_markers,
+        ambient_genes_output=snakemake.output.ambient_genes,
+        ambient_capture_output=snakemake.output.ambient_capture,
     )
