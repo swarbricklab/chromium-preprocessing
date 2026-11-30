@@ -524,6 +524,33 @@ own dictionary.
 file. Each digest is written as given under that input's `file_identity.object_digest`. No BAM is
 read in full to compute one.
 
+### Droplet table
+
+`summary/qc/<capture>/droplets.preprocessing.tsv.gz` has one row per droplet candidate: every barcode
+with at least the UMI floor of Gene Expression UMIs, every barcode Cell Ranger called a cell and, when
+predemux is on, every barcode the predemux filter kept. A barcode on one of these lists keeps its row
+even with no molecule. The key is `capture_id` and `barcode`, the molecule file's barcode with its own
+GEM group appended, as the BAM `CB` tag and the matrices write it.
+
+A row is a barcode, which Cell Ranger counts as one droplet. One droplet can hold more than one
+barcode: a bead whose barcode oligo was made with an error can put a cell's molecules under a second
+barcode.
+
+| Columns | From |
+|---------|------|
+| `n_umi`, `n_genes`, `umi_rank` | the raw matrix, Gene Expression features only; the rank is 1 plus the number of barcodes with more UMIs, so tied barcodes share a rank |
+| `n_reads`, `reads_per_umi`, `share_molecules_one_read`, `share_molecules_non_transcriptomic` | the molecule file (`molecule_info.h5`; in multi, `raw_molecule_info.h5`), Gene Expression molecules only |
+| `is_cellranger_cell`, `is_predemux_kept` with `predemux_status`, `is_at_or_above_umi_floor` | Cell Ranger's filtered barcode list, the predemux list, the floor |
+
+Gene Expression UMIs are counted in both files, and the rule stops when they differ for any barcode.
+`n_reads` counts the reads of the barcode's counted molecules (the molecule file's `count`), not its
+aligned reads. A molecule is non-transcriptomic (`umi_type` 0) only when none of its reads is
+confidently mapped to an annotated transcript, so that share is close to a nuclear fraction counted
+over reads and not the same, and cutoffs published for the read-based fraction cannot be reused
+unchanged. A share whose
+denominator is 0 is empty. The column dictionary gives each column's definition, numerator,
+denominator and what it is blind to.
+
 ### References
 
 A table that follows a published tool says so in its section. Each line below names the tool and
