@@ -5,7 +5,8 @@
 #
 # The contract every table follows:
 #   - A per-capture table lives in <results>/summary/qc/<capture>/ and a cohort table in
-#     <results>/summary/ (qc_dir below).
+#     <results>/summary/, or, when outs.qc names a root of their own, in <root>/<capture>/ and
+#     <root>/ (qc_dir below).
 #   - It is written by write_table() in workflow/scripts/qc_io.py, which checks it against the
 #     column dictionary workflow/schemas/qc_columns.tsv. workflow/scripts/check_qc_tables.py runs
 #     the same checks on files.
@@ -159,6 +160,9 @@ QC_SATELLITE_EDITS = QC_BAM_PASS and bool(
 # on Python 3.12 splits one there into two module names.
 QC_CELLRANGER_MODULE = "cellranger/{}".format(config["modules"]["cellranger"])
 QC_DICTIONARY = Path(workflow.basedir) / "workflow" / "schemas" / "qc_columns.tsv"
+# outs.qc (optional): a root of the diagnostics tables' own, so a consumer stage can own them apart
+# from Cell Ranger's summary folder. Unset, every table stays under <results>/summary/.
+QC_ROOT = str(config["outs"].get("qc", "") or "")
 
 
 def qc_gene_sets():
@@ -227,8 +231,10 @@ def qc_ambient_settings():
 def qc_dir(cohort=False):
     """
     Folder of the diagnostics tables: <results>/summary/qc/{capture}/ for a per-capture table,
-    <results>/summary/ for a cohort table.
+    <results>/summary/ for a cohort table; with outs.qc set, <root>/{capture}/ and <root>/.
     """
+    if QC_ROOT:
+        return Path(QC_ROOT) if cohort else Path(QC_ROOT) / "{capture}"
     if cohort:
         return out_dir / "summary"
     return out_dir / "summary" / "qc" / "{capture}"
@@ -505,9 +511,9 @@ QC_INPUT_DIGESTS = str(QC_SETTINGS["provenance"]["input-digests"] or "")
 
 def qc_run_record_path(cohort=False):
     """A capture's run record, <results>/summary/qc/{capture}/run.json, or the cohort's,
-    <results>/summary/qc/run.json."""
+    <results>/summary/qc/run.json; with outs.qc set, <root>/{capture}/run.json and <root>/run.json."""
     if cohort:
-        return out_dir / "summary" / "qc" / "run.json"
+        return (Path(QC_ROOT) if QC_ROOT else out_dir / "summary" / "qc") / "run.json"
     return qc_dir() / "run.json"
 
 
@@ -889,6 +895,26 @@ def _qc_cohort_copies():
 
 
 QC_TABLES.extend(_qc_cohort_copies())
+
+
+def _qc_check_capture_names():
+    """
+    A capture's folder shares a folder with the cohort run record and the column dictionary's copy
+    (summary/qc/, or the root of outs.qc), and with outs.qc set with every cohort table too: stop
+    when a capture of the sheet has the name of one of those files, rather than let a capture folder
+    and a cohort file collide.
+    """
+    cohort_files = {t.file for t in QC_TABLES if not t.per_capture} | {"run.json"}
+    cohort_files.add(qc_dictionary_copy_path().name)
+    clash = sorted(set(str(c) for c in captures.index) & cohort_files)
+    if clash:
+        raise WorkflowError(
+            "Captures named like a cohort diagnostics file: {}. Rename them in the captures "
+            "sheet.".format(", ".join(clash))
+        )
+
+
+_qc_check_capture_names()
 
 
 def _qc_cohort_copy_parts(wildcards):
