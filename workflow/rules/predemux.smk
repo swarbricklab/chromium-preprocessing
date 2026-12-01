@@ -35,16 +35,16 @@ rule predemux_filter_seurat:
     """
     Apply user-defined filters (min genes, max mito %, min UMIs) from the config
     to the Seurat object for a capture. Saves the filtered data in Cell Ranger
-    format (barcodes/features/matrix files) and saves the proportion of cells
-    discarded to a temporary text file (for downstream reporting). After running, 
-    features.tsv.gz is removed (replaced in rule `copy_original_features`).
+    format (barcodes and matrix files) and saves the proportion of cells
+    discarded to a temporary text file (for downstream reporting). It writes no
+    features.tsv.gz (rule `copy_original_features` writes the original one) and
+    leaves every other file of the capture's folder as it is.
     """
     input:
         rds = rules.predemux_convert_to_seurat.output.rds
     output:
         # For compatability with features.tsv.gz replacement, we specify exact files
-        # rather than the directory function and output directory, 
-        # and remove the features.tsv.gz file from the output
+        # rather than the directory function and output directory
         barcodes = out_dir/mode/"predemux/{capture}/barcodes.tsv.gz",
         matrix = out_dir/mode/"predemux/{capture}/matrix.mtx.gz",
         filter_metrics = temp(out_dir/"predemux/qc/discarded_metrics/{capture}.csv")

@@ -72,8 +72,16 @@ write_10x <- function(mat, path) {
     # Using placeholder if Ensembl IDs are not available or not consistently named 'gene.id' in input
     gene.ids <- if ("gene.id" %in% colnames(rownames(mat))) rownames(mat)$gene.id else paste0("unknown_", seq_len(nrow(mat)))
     barcodes   <- colnames(mat)
+    # write10xCounts() with overwrite = TRUE deletes the folder at `path` and everything in it
+    # before it writes. The capture's folder also holds files this script does not write (the
+    # features.tsv.gz that rule copy_original_features restores, sex_calls.csv), so write to a
+    # new folder beside it and move in the two files the rule declares. The features.tsv.gz
+    # written here holds gene names only and is not kept: copy_original_features writes the
+    # original one, with its Ensembl IDs.
+    staging <- tempfile(pattern = paste0(basename(path), ".writing."), tmpdir = dirname(path))
+    on.exit(unlink(staging, recursive = TRUE), add = TRUE)
     DropletUtils::write10xCounts(
-        path       = path,
+        path       = staging,
         x          = to_dgc(mat), 
         gene.id    = gene.ids,
         gene.symbol= gene.names,
@@ -81,8 +89,14 @@ write_10x <- function(mat, path) {
         barcodes   = barcodes,
         type       = "sparse",
         version    = "3",
-        overwrite  = TRUE
+        overwrite  = FALSE
     )
+    dir.create(path, recursive = TRUE, showWarnings = FALSE)
+    for (kept in c("barcodes.tsv.gz", "matrix.mtx.gz")) {
+        if (!file.rename(file.path(staging, kept), file.path(path, kept))) {
+            stop(sprintf("Could not move %s into %s", kept, path))
+        }
+    }
 }
 
 # --- Main Workflow ---
@@ -280,14 +294,7 @@ tryCatch({
     stop(e$message, call.=FALSE) # Re-throw the error to ensure Snakemake catches it
 })
 
-# Remove the features.tsv.gz file from output_dir, to allow later replacement 
-# with its original version (restoring Ensembl IDs)
-features_file <- file.path(output_dir, "features.tsv.gz")
-if (file.exists(features_file)) {
-    message(sprintf("Removing features.tsv.gz file from output directory: %s", features_file))
-    file.remove(features_file)
-} else {
-    message(sprintf("features.tsv.gz file not found in output directory: %s", features_file))
-}
+# No features.tsv.gz is written to output_dir (see write_10x): rule copy_original_features writes
+# the original one there, and a features.tsv.gz it wrote in an earlier run is left in place.
 
 message(sprintf("Successfully completed filtering for capture: %s", capture_id))
