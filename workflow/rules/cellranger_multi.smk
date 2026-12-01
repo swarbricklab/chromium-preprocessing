@@ -17,7 +17,12 @@ localrules:
 # Convert relative paths to absolute paths because cellranger can't handle relative paths
 rule select_libraries:
     input:
-        csv=config['deps']['libraries']
+        # ancient(): the table lists every capture of the run, so its file time says nothing
+        # about this capture. Without it, an edit of the table (a capture added) or a fresh
+        # checkout makes the table newer than the kept outputs and re-plans Cell Ranger for every
+        # finished capture. A capture whose own rows change is re-run by deleting its outputs
+        # or with --forcerun.
+        csv=ancient(config['deps']['libraries'])
     output:
         csv=temp(out_dir/"csv/{capture}/libraries.csv")
     run:
