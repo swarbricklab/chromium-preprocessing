@@ -926,6 +926,7 @@ and digest.
 | Reads per flow cell and library type (the run split) | `summary/flowcells.preprocessing.run_split.tsv` |
 | Short cDNA per capture: the deep and shallow cells' TSO shares and the preparation index | `summary/captures.preprocessing.short_cdna.tsv` |
 | Reads per read class over each capture | `summary/read_classes.preprocessing.tsv` |
+| The FASTQ set per capture: files by format and the read counts | `summary/captures.preprocessing.fastq.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
@@ -1181,6 +1182,59 @@ costs nothing per read: each read gets one integer code of its predicates, the c
 barcode's codes, and each class column is summed from the codes at the end. Reading the tags is the
 cost: with this accumulator on, the pass reads all of a record's tags at once.
 `params.qc.bam-pass.read-classes.enabled: false` leaves the accumulator and its two tables out.
+
+### FASTQ set
+
+Cell Ranger decides a FASTQ file's type from its first bytes, not its name, so a plain-text file named
+`.fastq.gz` is counted without a word, and nothing in its outputs says which files it read. The rule
+`qc_fastq_set` (in `workflow/envs/qc.yaml`) describes the FASTQ set of each capture as it is on disk
+now. It finds the files the way Cell Ranger 9.0.1's finder does: in each folder of the capture's rows
+of the libraries table and in the folders directly beneath it, the files named
+`<capture>_S<n>_L<lane>_<read>_<chunk>.fastq[.gz|.lz4]` (or without `_L<lane>`), grouped by S number,
+lane and chunk, a group without R1 skipped, with R1 and R2 as the reads and I1 and I2 as the indexes
+(R1 and R3 as the reads, and R2 and I1 as the indexes, when the group has an R3 file).
+
+- `summary/qc/<capture>/fastq_files.preprocessing.tsv` has one row per file taken, keyed by the
+  folder as the libraries table writes it and the file's path in it, with the library type in a
+  column. It gives the size; the format from the first bytes (`gzip`, `bgzf` for block gzip, `lz4`,
+  `plain`, or `other`, `empty` and `unreadable`, which Cell Ranger cannot read) beside the format the
+  name claims;
+  and, from a sample of 1,000 records (the module constant `fastq_sample_records`), the instrument,
+  run, flow cell and lane of the read names, whether that lane is the file name's, what follows the
+  name (Illumina's `<read>:<is filtered>:<control>:<index>` field, or nothing), the read lengths and
+  the mean bytes of a record. A plain-text or block-gzip file can be entered at any point, so its
+  sample is spread over 20 evenly spaced places; a plain gzip file is sampled from its start
+  (`records_sampled_from`). `n_records` is the file's records with its source in `records_source`:
+  `full_count` with `params.qc.fastq.full-count: true` (default false), which reads every file in
+  full; otherwise `size_estimate` for a plain-text file (its size over the mean sampled record), and
+  empty (`not_assessed`) for a compressed one, whose records cannot be counted without reading it
+  all. lz4 files are not decoded.
+- `summary/qc/<capture>/captures.preprocessing.fastq.tsv` has one row: the folders named and found,
+  the files taken by format, those whose format is not what the name says, FASTQ-named files the
+  finder leaves, files whose sampled reads give another lane than the name or lack Illumina's
+  comment after the name, the flow-cell lanes of the read names, Cell Ranger's read count for the
+  Gene Expression library from the kept metrics summary, and the same count from the files (the
+  read-1 files' `n_records`) with its source. Every capture's row is also in the cohort copy,
+  `summary/captures.preprocessing.fastq.tsv`.
+
+The folders are read when the rule runs and are not declared as inputs, so a finished run whose
+FASTQ files were moved away still gets both tables: no file row, and the status `fastqs_not_found`
+(`fastqs_partly_found` when some folders are missing). Where a file's name is still in its folder
+and its bytes cannot be read (a link whose target is gone, or storage the job cannot see), the file
+keeps its row with the format `unreadable`, and a folder with no readable file counts as not found.
+For the same reason a change to the files does not re-run the rule; force it with `--forcerun
+qc_fastq_set`. The table describes the files that are there now: if a folder was changed after Cell
+Ranger ran, the files differ from those counted, which a full count shows as
+`reads_gex_fastq_per_cellranger` other than 1. The table lists every file the finder takes from a
+folder. It does not apply a `lanes` or `subsample_rate` setting given to Cell Ranger (a `lanes`
+option in `params.gene-expression`, or such a column of the libraries table in multi mode), so with
+one of those the files Cell Ranger read are a subset of the rows and the ratio is not 1. With the
+full count off the rule reads at most a few megabytes per file.
+
+Without the full count most files get no read count: in three captures measured, 80 of 96 files had
+none and 16 a size estimate. A comparison with Cell Ranger's count needs
+`params.qc.fastq.full-count: true` where the files are gzip. The read counts a sequencing facility
+delivers are not read here; joining them to these tables is the consumer's.
 
 ### References
 

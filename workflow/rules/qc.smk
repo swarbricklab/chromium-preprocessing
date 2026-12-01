@@ -90,6 +90,9 @@ QC_DEFAULTS = {
     "cell-calling": {
         "enabled": False,
     },
+    "fastq": {
+        "full-count": False,
+    },
     "bam-pass": {
         "enabled": True,
         "read-floor": 10,
@@ -116,6 +119,9 @@ QC_CONSTANTS = {
     "short_cdna_long_gene_bases": 20000,
     "short_cdna_start_window": 10,
     "short_cdna_deep_cell_quantile": 0.5,
+    # Records sampled from each FASTQ file, spread over 20 places of a plain-text or block-gzip file
+    # or taken from the start of a plain gzip file.
+    "fastq_sample_records": 1000,
 }
 
 
@@ -354,6 +360,8 @@ QC_TABLES = [
     QcTable("captures.preprocessing.short_cdna.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.short_cdna.short_cdna_capture_status", enabled=QC_BAM_PASS),
     QcTable("droplets.preprocessing.read_classes.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor", absent_row_means="outside_domain", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_READ_CLASSES),
     QcTable("read_classes.preprocessing.tsv", rule="qc_bam_pass", domain="read_classes_of_dictionary", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_READ_CLASSES),
+    QcTable("fastq_files.preprocessing.tsv", rule="qc_fastq_set", domain="fastq_files_taken_by_cellranger", absent_row_means="not_applicable", capture_status="captures.preprocessing.fastq.fastq_set_status"),
+    QcTable("captures.preprocessing.fastq.tsv", rule="qc_fastq_set", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.fastq.fastq_set_status"),
 ]
 
 
@@ -1105,3 +1113,49 @@ rule qc_bam_pass:
         "../envs/qc_bam.yaml"
     script:
         "../scripts/qc_bam_pass.py"
+
+
+# --- FASTQ set -------------------------------------------------------------------------------------
+# The FASTQ files Cell Ranger was given, described from their size, first bytes and a sample of
+# records. The folders come from the libraries table and are params, not inputs: a finished run whose
+# FASTQ files were moved away still builds the tables (status fastqs_not_found), and the rule never
+# asks for them.
+QC_FASTQ_FULL_COUNT = bool(QC_SETTINGS["fastq"]["full-count"])
+QC_RUN_PARAMETERS["fastq_full_count"] = QC_FASTQ_FULL_COUNT
+
+
+def qc_fastq_dirs(wildcards):
+    """[feature_types, folder] of the capture's rows of the libraries table, in sheet order: the
+    folders Cell Ranger was given for it, with the capture's name as the sample name."""
+    rows = libraries[libraries["fastq_id"] == wildcards.capture]
+    return [[str(t), str(f)] for t, f in zip(rows["feature_types"], rows["fastqs"])]
+
+
+rule qc_fastq_set:
+    """
+    The FASTQ set Cell Ranger was given for a capture, as it is on disk now: the files Cell Ranger's
+    finder takes from the capture's folders in the libraries table, each with its size, its format
+    from its first bytes beside what its name says, and what a sample of its records gives
+    (instrument, run, flow cell and lane in the read names, read lengths); and one row for the
+    capture with the files by format, Cell Ranger's own read count for the Gene Expression library
+    and, where one exists, the same count from the files with its source. No file is read in full
+    unless params.qc.fastq.full-count is true.
+    """
+    input:
+        metrics_summary = qc_input("metrics_summary")
+    output:
+        files = qc_table("fastq_files.preprocessing").path,
+        capture = qc_table("captures.preprocessing.fastq").path
+    log:
+        log_dir/"qc/qc_fastq_set/{capture}.log"
+    params:
+        fastq_dirs = qc_fastq_dirs,
+        sample_records = QC_CONSTANTS["fastq_sample_records"],
+        full_count = QC_FASTQ_FULL_COUNT
+    resources:
+        # A full count reads every file: measured 140 s of CPU for 9.7 GB of block gzip.
+        runtime = 240 if QC_FASTQ_FULL_COUNT else 20
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_fastq_set.py"
