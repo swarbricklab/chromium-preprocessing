@@ -924,6 +924,7 @@ and digest.
 | Cell Ranger's cell-calling values per capture, where `params.qc.cell-calling.enabled` is true | `summary/captures.preprocessing.cell_calling.tsv` |
 | Records and reads the BAM pass read per capture | `summary/captures.preprocessing.bam_pass.tsv` |
 | Reads per flow cell and library type (the run split) | `summary/flowcells.preprocessing.run_split.tsv` |
+| Short cDNA per capture: the deep and shallow cells' TSO shares and the preparation index | `summary/captures.preprocessing.short_cdna.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
@@ -1075,6 +1076,59 @@ A cell shows a split unlike the capture's only once it has enough reads; reads o
 spread thinly over many barcodes do not show. A read group without a flow cell or a library type in
 the header leaves both tables without rows. With `create-bam: false` both tables have a header only
 and no status row: the capture row of the pass says `bam_not_produced`.
+
+#### Short cDNA: reads that start with the template-switch oligo
+
+Read 2 of a 3' library starts with the template-switch oligo (TSO) when the library fragment reaches
+the 5' end of its cDNA; Cell Ranger trims those bases and records their number in the `ts` tag. A
+short cDNA makes that likely, so a barcode whose RNA was degraded has more such reads (TSO reads).
+The first aligned base after the trimmed oligo, the junction, is the cDNA's 5' end in the genome.
+The accumulator `short_cdna` of the pass reads the reference's GTF (`genes/genes.gtf.gz` or
+`genes/genes.gtf` in `ref.gene-expression`), the capture table for the chemistry and Cell Ranger's
+cells, and writes two tables:
+
+- `summary/qc/<capture>/droplets.preprocessing.short_cdna.tsv.gz`: one row per barcode of the pass's
+  floor. The counted reads are Gene Expression reads with a `CB` and a `UB`, mapped with MAPQ 255,
+  not low-support (`xf` bit 2), with one gene in `GX` that the GTF holds, and on that gene's strand.
+  Of those: the TSO reads; those whose junction lies within 10 bases (the module constant
+  `short_cdna_start_window`) of a transcript's 5' end in the GTF (at a start: full-length cDNAs of
+  intact mRNAs) and the rest (internal); the reads and TSO reads on genes longer than 20,000 bases
+  (the module constant `short_cdna_long_gene_bases`); and the reads, and TSO reads at a start, on
+  ribosomal-protein genes (the droplet table's `ribosomal-protein` pattern). Four shares over the
+  counted reads: all TSO reads, at a start, internal, and in long genes. `short_cdna_status` is
+  `no_coverage` for a barcode with no counted read.
+- `summary/qc/<capture>/captures.preprocessing.short_cdna.tsv`, also stacked in the cohort copy: deep
+  cells are Cell Ranger's cells with at least the 0.5 quantile (the module constant
+  `short_cdna_deep_cell_quantile`, the lower median) of the cells' Gene Expression reads in the BAM,
+  and the other cells are shallow. Pooled over the deep cells: the counts and shares, and the
+  preparation index `share_deep_cells_ribosomal_protein_tso_at_start`, a measure of this module's
+  own. Pooled over the shallow cells: the long-gene share.
+
+A TSO read with an internal junction need not come from a short cDNA: the template-switch oligo can
+also bind inside a cDNA (strand invasion, Tang and colleagues 2013, doi:10.1093/nar/gks1128).
+Internal priming, the oligo(dT) binding at a run of A inside an RNA, is another artefact, which
+these tables do not measure.
+
+Which share to read. An intact short mRNA whose 5' end lies within reach is read whole, so the share
+over all reads is higher in cell types rich in short mRNAs. A long gene has no such end within reach,
+so the long-gene share follows short cDNA more than the gene mix: it is the per-barcode measure. For
+example, in a barcode with 1,000 counted reads on long genes, 300 of them TSO reads, the long-gene
+share is 0.3; a deep cell of the same capture at 0.05 holds longer cDNA. The share still depends on
+where the reads fall: intronic reads start with the oligo more often than exonic ones (0.067 against
+0.027, and 0.267 against 0.225, in samples of two captures).
+
+Compare barcodes within one capture. A capture's TSO share mixes the library preparation with the
+RNA: fragmentation and the cleanups decide how many full-length cDNAs reach the library. The
+preparation index separates the two. Ribosomal-protein mRNAs are short, and taken to be intact and
+alike in every cell, so the share of their reads that are full-length cDNAs follows the preparation;
+two captures with the same index and different long-gene shares differ in their RNA. Cell Ranger's
+own `tso_frac` (the capture table's `share_reads_with_tso`) mixes the two.
+
+The measure holds for 3' libraries only. In a 5' library the oligo sits beside the barcode of every
+molecule and `ts` means something else: a capture whose Gene Expression chemistry name in the capture
+table does not start with `SC3P` gets `precondition_not_met` in the capture row, with no value and no
+per-barcode row, and its records are not examined. The GTF is read once per capture, in the main
+process before the chunks start, and only for a 3' capture.
 
 ### References
 

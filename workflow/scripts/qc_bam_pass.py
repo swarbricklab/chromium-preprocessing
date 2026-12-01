@@ -184,10 +184,12 @@ class ReadView:
     name; is_read (not flagged secondary or supplementary, so one record per read), hit_index (HI),
     n_hits (NH);
     barcode (CB), read_group (RG), library_type, is_gene_expression, flowcell; mismatches (nM, 0 when
-    absent); extra_flags (xf, Cell Ranger's per-read flags, 0 when absent); aligned_bases (sequence
-    less soft-clipped bases); soft_clips ((5' end, 3' end) of the read, from the CIGAR and the
-    strand); trimmed_bases ((ts, pa): the template-switch oligo and poly-A bases Cell Ranger
-    trimmed, 0 when absent); tag(name) for any other tag.
+    absent); extra_flags (xf, Cell Ranger's per-read flags, 0 when absent); gene (GX, the gene IDs
+    Cell Ranger assigned, separated by ";" when several, None when absent); umi (UB, the corrected
+    UMI, None when absent); aligned_bases (sequence less soft-clipped bases); soft_clips ((5' end,
+    3' end) of the read, from the CIGAR and the strand); tso_bases (ts: the template-switch oligo
+    bases Cell Ranger trimmed, 0 when absent); trimmed_bases ((ts, pa): the template-switch oligo
+    and poly-A bases Cell Ranger trimmed, 0 when absent); tag(name) for any other tag.
 
     A tag present on nearly every record is read with get_tag alone (one scan of the record's tags);
     one that is usually absent, such as ts, is read after has_tag, since a missing tag raises and
@@ -277,6 +279,20 @@ class ReadView:
             return 0
 
     @functools.cached_property
+    def gene(self):
+        try:
+            return self.record.get_tag("GX")
+        except KeyError:
+            return None
+
+    @functools.cached_property
+    def umi(self):
+        try:
+            return self.record.get_tag("UB")
+        except KeyError:
+            return None
+
+    @functools.cached_property
     def aligned_bases(self):
         return self.record.query_alignment_length
 
@@ -290,11 +306,15 @@ class ReadView:
         return (right, left) if self.flag & 16 else (left, right)
 
     @functools.cached_property
+    def tso_bases(self):
+        record = self.record
+        return record.get_tag("ts") if record.has_tag("ts") else 0
+
+    @functools.cached_property
     def trimmed_bases(self):
         record = self.record
-        ts = record.get_tag("ts") if record.has_tag("ts") else 0
         pa = record.get_tag("pa") if record.has_tag("pa") else 0
-        return (ts, pa)
+        return (self.tso_bases, pa)
 
     def tag(self, name, default=None):
         tags = self.__dict__.setdefault("_tags", {})
