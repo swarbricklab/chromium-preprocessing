@@ -88,7 +88,7 @@ rule cellranger_multi:
     output:
         cr_dir=temp(directory(out_dir/"tmp/{capture}"))
     envmodules:
-        f"cellranger/{config['modules']['cellranger']}",
+        CELLRANGER_MODULE,
         "qsub/ext"
     log:
         "logs/chromium-preprocessing/cellranger_multi/{capture}.log"
