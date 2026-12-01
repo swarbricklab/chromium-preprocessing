@@ -71,6 +71,9 @@ QC_DEFAULTS = {
         },
         "mitochondrial-contigs": ["chrM", "MT"],
         "rdna-contigs": ["GL000220.1", "KI270733.1"],
+        # The mismatch table's screen contigs: chr19 carries no immunoglobulin or T-cell receptor
+        # locus.
+        "mismatch-contigs": ["chr19"],
     },
     "ambient": {
         # auto: the ranks Cell Ranger 9.0.1 takes as ambient for the capture's chemistry, which
@@ -83,6 +86,10 @@ QC_DEFAULTS = {
     },
     "cell-calling": {
         "enabled": False,
+    },
+    "bam-pass": {
+        "enabled": True,
+        "read-floor": 10,
     },
 }
 # Numbers that fix what a column means or how a file is sampled. They are module constants and not
@@ -121,6 +128,7 @@ QC_PREDEMUX = bool(config["params"]["extras"].get("predemux", False))
 QC_CREATE_BAM = bool(config["params"]["gene-expression"].get("create-bam", True))
 QC_UMI_FLOOR = int(QC_SETTINGS["umi-floor"])
 QC_CELL_CALLING = bool(QC_SETTINGS["cell-calling"]["enabled"])
+QC_BAM_PASS = bool(QC_SETTINGS["bam-pass"]["enabled"])
 # The Cell Ranger module of the Cell Ranger rules. Not an f-string inside envmodules: Snakemake 7.32.4
 # on Python 3.12 splits one there into two module names.
 QC_CELLRANGER_MODULE = "cellranger/{}".format(config["modules"]["cellranger"])
@@ -324,6 +332,8 @@ QC_TABLES = [
     QcTable("captures.preprocessing.tsv", rule="qc_captures", domain="capture", absent_row_means="not_applicable"),
     QcTable("droplets.preprocessing.cell_calling.tsv.gz", rule="qc_cell_calling", domain="barcodes_considered_by_cell_calling", absent_row_means="outside_domain", capture_status="captures.preprocessing.cell_calling.cell_calling_status", enabled=QC_CELL_CALLING),
     QcTable("captures.preprocessing.cell_calling.tsv", rule="qc_cell_calling", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.cell_calling.cell_calling_status", enabled=QC_CELL_CALLING),
+    QcTable("captures.preprocessing.bam_pass.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
+    QcTable("droplets.preprocessing.mismatches.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor", absent_row_means="outside_domain", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
 ]
 
 
@@ -911,3 +921,78 @@ rule qc_cell_calling:
         QC_CELLRANGER_MODULE
     script:
         "../scripts/qc_cell_calling.py"
+
+
+# --- One pass over each BAM -------------------------------------------------------------------------
+# params.qc.bam-pass.enabled (default true when qc is on): one job per capture reads every record of
+# its BAMs once, one process per contig plus one for the unmapped reads without a position, and
+# hands each record to the accumulators below, which write the per-barcode tables.
+# workflow/scripts/qc_bam_pass.py says how the pass is read and checked and how to add an accumulator.
+#
+# Accumulators, in the order they see each record: name -> settings, and optional extra inputs as
+# {input: a kept output's name in _qc_kept_outputs(), or a path}. The name is the module
+# workflow/scripts/qc_bam_<name>.py. To add one, append its line here and an output per table on
+# rule qc_bam_pass.
+QC_BAM_PASS_READ_FLOOR = int(QC_SETTINGS["bam-pass"]["read-floor"])
+QC_MISMATCH_CONTIGS = list(QC_SETTINGS["reference"]["mismatch-contigs"])
+QC_BAM_PASS_ACCUMULATORS = {
+    "mismatches": {"settings": {"contigs": QC_MISMATCH_CONTIGS}},
+}
+QC_RUN_PARAMETERS["bam_pass_enabled"] = QC_BAM_PASS
+QC_RUN_PARAMETERS["bam_pass_read_floor"] = QC_BAM_PASS_READ_FLOOR
+QC_RUN_PARAMETERS["bam_pass_accumulators"] = {
+    name: spec.get("settings", {}) for name, spec in QC_BAM_PASS_ACCUMULATORS.items()
+}
+
+
+def _qc_bam_pass_inputs(wildcards):
+    """
+    The capture's BAMs and indexes ([] with create-bam: false), and each accumulator's extra inputs,
+    named <accumulator>__<input>.
+    """
+    kept = _qc_kept_outputs()
+    inputs = {"bams": qc_input("bams")(wildcards)}
+    if inputs["bams"]:
+        # The raw matrix's barcode list, which the pass checks each BAM's CB tags against. ancient(),
+        # as every input of the pass but the BAMs: a new time stamp alone must not re-run it.
+        inputs["raw_barcodes"] = ancient(qc_input("raw_barcodes")(wildcards))
+    for name, spec in QC_BAM_PASS_ACCUMULATORS.items():
+        for key, source in spec.get("inputs", {}).items():
+            inputs["{}__{}".format(name, key)] = (
+                qc_input(source)(wildcards) if source in kept else source
+            )
+    return inputs
+
+
+rule qc_bam_pass:
+    """
+    One pass over every record of the capture's BAMs (the assigned and the unassigned BAM of a multi
+    capture), in one process per contig and one for the unmapped reads without a position. Writes a
+    capture row of records and reads read, and each accumulator's tables: mismatches, aligned and
+    soft-clipped bases per barcode. Stops, and writes nothing, when a chunk reads another number of
+    records than the BAM index counts or a process dies. With create-bam: false no BAM is declared
+    and the capture row says bam_not_produced.
+    It also stops, before any chunk is read, when more than 1 per cent of the first 100,000 records
+    with a CB tag of a BAM carry a barcode outside the raw matrix's barcode list, as a BAM of another
+    capture would.
+    """
+    input:
+        unpack(_qc_bam_pass_inputs)
+    output:
+        capture = qc_table("captures.preprocessing.bam_pass").path,
+        mismatches = qc_table("droplets.preprocessing.mismatches").path
+    log:
+        log_dir/"qc/qc_bam_pass/{capture}.log"
+    # Processes at once. Keep equal to this rule's threads in profiles/workflow/config.yaml, which
+    # sets the CPUs of the cluster job.
+    threads: 4
+    params:
+        accumulators = [
+            {"name": name, "settings": spec.get("settings", {})}
+            for name, spec in QC_BAM_PASS_ACCUMULATORS.items()
+        ],
+        read_floor = QC_BAM_PASS_READ_FLOOR
+    conda:
+        "../envs/qc_bam.yaml"
+    script:
+        "../scripts/qc_bam_pass.py"

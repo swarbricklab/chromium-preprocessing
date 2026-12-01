@@ -922,6 +922,7 @@ and digest.
 | The ambient profile's rank window per capture: its bounds, the UMIs and ties at both bounds, its mitochondrial and commonest-gene shares | `summary/captures.preprocessing.ambient_rank_window.tsv` |
 | Molecules shared with lane mates (index hopping), per capture and per pair of mates | `summary/captures.preprocessing.index_hopping.tsv`, `summary/capture_pairs.preprocessing.index_hopping.tsv` |
 | Cell Ranger's cell-calling values per capture, where `params.qc.cell-calling.enabled` is true | `summary/captures.preprocessing.cell_calling.tsv` |
+| Records and reads the BAM pass read per capture | `summary/captures.preprocessing.bam_pass.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
@@ -981,6 +982,69 @@ The rule loads the Cell Ranger environment module of the Cell Ranger rules
 `cellranger` on `PATH`. The install's `env.json` matters: it sets `NPY_DISABLE_CPU_FEATURES=AVX512F`,
 which selects numpy's sort, and the second step takes its ambient barcodes from an unstable sort by
 UMIs, where thousands of barcodes can tie. Nothing is written into the install.
+
+### One pass over each BAM (`params.qc.bam-pass.enabled`)
+
+The rule `qc_bam_pass` reads every record of a capture's BAMs once (the assigned and the unassigned
+BAM of a multi capture) and hands each record to a list of accumulators, each of which writes its own
+tables. It is on by default when `qc` is on and the run keeps BAMs; `params.qc.bam-pass.enabled:
+false` skips it, since it is the costliest diagnostics job. With `create-bam: false` no BAM is
+declared and the capture row says `bam_not_produced`.
+
+How it reads, and what it checks before it writes anything:
+
+- One process per chunk, at most the rule's `threads` at a time and the largest chunks first: per
+  BAM, one chunk per contig the BAM index counts records on, and one for the unmapped reads without a
+  position, which a loop over contigs never reaches (in a multi capture they hold every antibody read).
+  The job's wall time is bound by its largest chunk.
+- Before the chunks start, the first 100,000 records with a `CB` tag of each BAM are looked up in the
+  raw matrix's barcode list. If more than 1 per cent are outside it, the job stops and writes nothing:
+  the BAM is most likely another capture's. A BAM from another run of the same capture is not caught.
+- Each chunk must read as many records as the BAM index counts for it, or the job stops.
+- A process that raises or dies (killed, out of memory) ends the job at once, with the other processes
+  killed and nothing written.
+- Every count is an integer and chunk results are added, so the tables are byte-identical whatever the
+  number of processes and the order chunks finish in.
+- Records and reads are kept apart. A read is a record not flagged secondary or supplementary.
+  Cell Ranger 9.0.1 writes one record per read, also for a read aligned to several places: the record
+  keeps STAR's `NH` and the `HI` of the alignment kept, so `HI` can be above 1 with no other record
+  of that read, and records equal reads. The per-barcode tables count reads.
+
+`summary/qc/<capture>/captures.preprocessing.bam_pass.tsv` has one row per capture: records and reads
+read, those of the unplaced chunks, of the unassigned BAM and of Gene Expression read groups, Gene
+Expression reads without a `CB` tag (their barcode could not be corrected), barcodes with a Gene
+Expression read, and
+the barcodes and reads at or above the floor below. `n_bam_pass_records` equals the BAM index's total,
+`n_bai_records` of the sequencing table. Every capture's row is also in the cohort copy.
+
+`summary/qc/<capture>/droplets.preprocessing.mismatches.tsv.gz` has one row per barcode with at
+least `params.qc.bam-pass.read-floor` Gene Expression reads (default 10), mapped or not. The floor
+is on reads and not on UMIs because a cell of another species has many reads that do not align and
+few counted UMIs. The pass counts every read of a barcode in the BAM (`n_bam_reads_*`), unlike the
+droplet table's `n_reads`, which counts the reads of the barcode's counted molecules. Every barcode
+of the droplet table at or above the UMI floor has at least as many reads as UMIs, so with both
+floors at 10 each such barcode has a row here. A barcode with reads but under 10 Gene Expression
+UMIs has a row here and none in the droplet table. Per barcode, over every contig and again over the
+screen contigs (`params.qc.reference.mismatch-contigs`, default `chr19`), a species screen:
+
+| Columns | What they count |
+|---------|-----------------|
+| `n_bam_reads_gene_expression`, `n_bam_reads_unmapped`, `share_bam_reads_unmapped` | the barcode's Gene Expression reads, those left unmapped, and their share (every contig only) |
+| `n_bam_reads_mapped` | mapped reads, duplicates included |
+| `n_mismatches`, `n_aligned_bases`, `mismatches_per_100_bases` | the sum of the `nM` tag, and of the sequence less soft-clipped bases, over those reads; the rate is a convenience and can pass 1 |
+| `n_soft_clipped_bases`, `n_soft_clipped_bases_trimmed` | soft-clipped bases, and the part Cell Ranger trimmed before alignment (the template-switch oligo, tag `ts`, at the read's 5' end and the poly-A, tag `pa`, at its 3' end, which it keeps as soft clips) |
+| `*_screen`, `mismatch_screen_status` | the same on the screen contigs; `not_assessed` when none is in the header, `no_coverage` when the barcode has no aligned base there |
+
+A high mismatch rate is a flag, not a species call: a donor's own variants, RNA editing and sequencing
+errors are mismatches against the reference too, and the reads of a cell of another species that did
+not align add nothing to it. The default screen contig carries no immunoglobulin or T-cell receptor
+locus, whose reads hold somatic changes.
+
+To add an accumulator: a module `workflow/scripts/qc_bam_<name>.py` (the interface is in the docstring
+of `workflow/scripts/qc_bam_pass.py`), its line in `QC_BAM_PASS_ACCUMULATORS` in `qc.smk` with its
+settings and any extra inputs, an output per table on `qc_bam_pass`, its `QcTable` lines and
+dictionary rows, a subsection here and a unit test. A record's values are decoded once, on first use,
+by whichever accumulator asks first.
 
 ### References
 
