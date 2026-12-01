@@ -925,6 +925,7 @@ and digest.
 | Records and reads the BAM pass read per capture | `summary/captures.preprocessing.bam_pass.tsv` |
 | Reads per flow cell and library type (the run split) | `summary/flowcells.preprocessing.run_split.tsv` |
 | Short cDNA per capture: the deep and shallow cells' TSO shares and the preparation index | `summary/captures.preprocessing.short_cdna.tsv` |
+| Reads per read class over each capture | `summary/read_classes.preprocessing.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
@@ -1043,10 +1044,11 @@ not align add nothing to it. The default screen contig carries no immunoglobulin
 locus, whose reads hold somatic changes.
 
 To add an accumulator: a module `workflow/scripts/qc_bam_<name>.py` (the interface is in the docstring
-of `workflow/scripts/qc_bam_pass.py`), its line in `QC_BAM_PASS_ACCUMULATORS` in `qc.smk` with its
-settings and any extra inputs, an output per table on `qc_bam_pass`, its `QcTable` lines and
-dictionary rows, a subsection here and a unit test. A record's values are decoded once, on first use,
-by whichever accumulator asks first.
+of `workflow/scripts/qc_bam_pass.py`), its entry in `QC_BAM_PASS_ACCUMULATORS` in `qc.smk` with its
+tables, settings and any extra inputs (the rule declares an output per table listed there), its
+`QcTable` lines and dictionary rows, a subsection here and a unit test. A record's values are decoded
+once, on first use, by whichever accumulator asks first. When an accumulator reads many tags of every
+record, the pass reads all of a record's tags at once instead of one at a time.
 
 #### Reads per flow cell (the run split)
 
@@ -1130,6 +1132,56 @@ table does not start with `SC3P` gets `precondition_not_met` in the capture row,
 per-barcode row, and its records are not examined. The GTF is read once per capture, in the main
 process before the chunks start, and only for a 3' capture.
 
+#### Read classes (`params.qc.bam-pass.read-classes`)
+
+A read class is a named predicate on one read, such as `low_support` (bit 2 of the `xf` tag set) or
+`region_intron` (`RE` is `N`). The classes live in one versioned file,
+[`workflow/schemas/qc_read_classes.tsv`](workflow/schemas/qc_read_classes.tsv): each row gives the
+class's name, how it is evaluated (a kind with its tag and argument), the same in BAM terms, the Cell
+Ranger version it was read against and a definition. Its header lists the kinds. Another module that
+counts reads can read the same file, so a class means the same in both. Classes are not exclusive: a
+read can be in several. The accumulator `read_classes` of the pass writes two tables:
+
+- `summary/qc/<capture>/droplets.preprocessing.read_classes.tsv.gz`: one row per barcode of the pass's
+  floor. `n_bam_reads_classified` is the barcode's Gene Expression reads, mapped or not, and the
+  denominator of every class. Then one column `n_bam_reads_class_<name>` per class, and
+  `share_bam_reads_intronic`, intronic over intronic plus exonic reads (`RE`), the per-read intronic
+  fraction that DropletQC calls the nuclear fraction. The droplet table's
+  `share_molecules_non_transcriptomic` is its relative over molecules.
+- `summary/qc/<capture>/read_classes.preprocessing.tsv`, also stacked in
+  `summary/read_classes.preprocessing.tsv`: one row per class over every Gene Expression read of the
+  capture, with or without a `CB` tag: the reads classified, the reads in the class, those of them
+  without a barcode, and the share.
+
+Each count is over every read of a barcode or a capture. A share among the reads a pileup admits at
+chosen sites differs from the share over all reads, so one does not stand in for the other.
+
+Two kinds of class depend on settings, and without them their columns are empty with a status:
+
+- `overlaps_intervals`, a mapped read that overlaps an interval of a named set in
+  `params.qc.reference.read-class-intervals` (contig:start-end, 1-based). The class
+  `mitochondrial_rrna` takes the set of that name. There is no default: GRCh38-2020-A's GTF keeps
+  the 13 protein-coding genes of chrM and no ribosomal RNA gene. With that reference,
+  `mitochondrial_intergenic` counts the mitochondrial ribosomal and transfer RNA reads together. An
+  interval on a contig that the BAM header does not have stops the pass.
+- `putative_optical_duplicate` (`params.qc.bam-pass.read-classes.putative-optical-duplicates:
+  true`), a putative optical duplicate: a read of one fragment (the same alignment start, end and
+  strand, barcode and UMI) on the same flow cell, lane and tile within 2,500 units of the read
+  name's x and y of another, counted as every read of such a cluster but one. In a position-sorted
+  chunk the reads of a fragment arrive together, so the accumulator keeps the reads of the current
+  start position only. It is the module's own measure and is not calibrated. It borrows the distance
+  Picard's MarkDuplicates gives for patterned flow cells (the class's argument in the dictionary),
+  while Picard marks optical duplicates among read pairs only, and the right distance depends on the
+  instrument. Where no read name gives an x and y (names rewritten by another tool), the class is
+  `not_assessed`.
+
+To add a class, add its row to the dictionary with a new version line, and its column
+`n_bam_reads_class_<name>` to the column dictionary. A class made of other classes (kind `all_of`)
+costs nothing per read: each read gets one integer code of its predicates, the chunk counts each
+barcode's codes, and each class column is summed from the codes at the end. Reading the tags is the
+cost: with this accumulator on, the pass reads all of a record's tags at once.
+`params.qc.bam-pass.read-classes.enabled: false` leaves the accumulator and its two tables out.
+
 ### References
 
 A table that follows a published tool says so in its section. Each line below names the tool and
@@ -1157,6 +1209,11 @@ says whether the module runs it, re-implements it with a check against it, or fo
   inflection re-implement it in Python, checked against it in R on 25 curves.
 - Cell Ranger 9.0.1's cell-calling stage (`FILTER_BARCODES`): the cell-calling values run it again,
   with Cell Ranger's own Python, and write nothing unless its cells equal the kept cells.
+- DropletQC (doi:10.1186/s13059-021-02547-0): `share_bam_reads_intronic` follows its nuclear
+  fraction loosely, as intronic over intronic plus exonic reads by Cell Ranger's `RE` tag; DropletQC
+  is not run.
+- Picard MarkDuplicates: the read class `putative_optical_duplicate` borrows its optical-duplicate
+  distance for patterned flow cells and follows it loosely; Picard is not run.
 
 ## Tests
 

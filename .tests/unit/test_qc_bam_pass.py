@@ -58,6 +58,9 @@ class Record:
     def has_tag(self, name):
         return name in self.tags
 
+    def get_tags(self):
+        return list(self.tags.items())
+
 
 def layout():
     contigs = [("chr1", 5), ("chr19", 2)]
@@ -469,6 +472,24 @@ def test_barcode_list_check_on_small_bams():
         lay.barcode_list = frozenset({"AAAC-1"})
         chunk_counts, _, _ = bp.run_pass(lay, [], 1, log=lambda *a: None)
         assert sum(c["reads_gene_expression_barcode_not_in_list"] for _, c in chunk_counts) == 2
+
+
+def test_tag_dict_view_reads_as_read_view():
+    lay = layout()
+    records = [r for chunk in CHUNK_RECORDS.values() for r in chunk]
+    records.append(Record(0, 91, [(M, 91)], CB="A", RG=GEX, xf=3, GX="G1", UB="ACGT", ts=13, pa=5, nM=2, HI=1, NH=1))
+    fields = ("hit_index", "n_hits", "barcode", "read_group", "is_gene_expression", "library_type", "flowcell",
+              "mismatches", "extra_flags", "gene", "umi", "tso_bases", "trimmed_bases", "soft_clips", "is_read")
+    for record in records:
+        one, every = bp.ReadView(record, None, lay), bp.TagDictView(record, None, lay)
+        assert [getattr(one, f) for f in fields] == [getattr(every, f) for f in fields]
+        assert one.tag("ts", 0) == every.tag("ts", 0) and one.tags == every.tags == record.tags
+    assert bp.view_class_for([mismatches.Accumulator({}, {}, lay)]) is bp.ReadView
+
+    class AllTags:
+        reads_all_tags = True
+
+    assert bp.view_class_for([mismatches.Accumulator({}, {}, lay), AllTags()]) is bp.TagDictView
 
 
 if __name__ == "__main__":

@@ -48,6 +48,7 @@ REFUSED = [
     {"cell-calling": True},
     {"bam-pass": False},
     {"read-floor": 10},
+    {"bam-pass": {"read-classes": True}},
 ]
 
 

@@ -166,5 +166,5 @@ set-resources:
         runtime: "40m"
     qc_bam_pass:
         threads: "4"  # processes at once; keep equal to the rule's threads
-        mem: "12GB"  # measured 4.8 GB summed proportional set size of the job's processes on a BAM of 348 million records on three flow cells; 4.4 GB summed resident memory (an overcount) on two BAMs of 1.94 billion records
-        runtime: "2h"  # measured 27 min of wall time and 99 min of CPU with 4 processes on 1.94 billion records, bound by the largest chunk; 24 min of CPU on 374 million
+        mem: "12GB"  # measured, every accumulator on: 5.2 GB summed proportional set size of the job's 4 processes on two BAMs of 1.94 billion records; 8.4 GB with 8 processes on a BAM of 374 million
+        runtime: "3h"  # measured, every accumulator on: 78 min of wall time and 298 min of CPU with 4 processes on 1.94 billion records, bound by the unplaced chunk of 850 million records; 64 min of CPU on 374 million
