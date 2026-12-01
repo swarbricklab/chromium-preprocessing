@@ -362,6 +362,8 @@ QC_TABLES = [
     QcTable("read_classes.preprocessing.tsv", rule="qc_bam_pass", domain="read_classes_of_dictionary", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_READ_CLASSES),
     QcTable("fastq_files.preprocessing.tsv", rule="qc_fastq_set", domain="fastq_files_taken_by_cellranger", absent_row_means="not_applicable", capture_status="captures.preprocessing.fastq.fastq_set_status"),
     QcTable("captures.preprocessing.fastq.tsv", rule="qc_fastq_set", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.fastq.fastq_set_status"),
+    QcTable("droplets.preprocessing.satellites.tsv.gz", rule="qc_satellites", domain="uncalled_droplet_candidates", absent_row_means="outside_domain"),
+    QcTable("umi_bins.preprocessing.satellites.tsv", rule="qc_satellites", domain="uncalled_barcodes_by_umi_bin", absent_row_means="not_applicable"),
 ]
 
 
@@ -1159,3 +1161,34 @@ rule qc_fastq_set:
         "../envs/qc.yaml"
     script:
         "../scripts/qc_fastq_set.py"
+
+
+# --- Satellites ------------------------------------------------------------------------------------
+# Uncalled barcodes that hold a called cell's molecules under a second barcode, from the molecule file
+# alone. The per-barcode table is a sibling of the droplet table on (capture_id, barcode); the bin
+# table's unit is umi_bins, so it gets a cohort copy.
+
+
+rule qc_satellites:
+    """
+    For each Gene Expression molecule of a barcode Cell Ranger did not call, the called cells that
+    hold a molecule of the same gene and UMI, and how the two barcodes relate (two substitutions,
+    the same second block, the same first block, or none of these), with a reversed-UMI null. One
+    row per uncalled droplet candidate names the cell that holds most of its traced molecules
+    (source_barcode) and the route; one row per UMI bin counts barcodes and molecules by route, the
+    bins below the UMI floor included. Nothing is filtered and no cut point is set.
+    """
+    input:
+        molecule_info = qc_input("molecule_info"),
+        cell_barcodes = qc_input("cell_barcodes")
+    output:
+        droplets = qc_table("droplets.preprocessing.satellites").path,
+        bins = qc_table("umi_bins.preprocessing.satellites").path
+    log:
+        log_dir/"qc/qc_satellites/{capture}.log"
+    params:
+        umi_floor = QC_UMI_FLOOR
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_satellites.py"
