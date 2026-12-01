@@ -142,7 +142,12 @@ rule copy_original_features:
     """
     input:
         features = rules.restructure_counts.output.filtered_feat,
-        predemux_outs = rules.predemux_filter_seurat.output
+        # The filter's kept files by name, to run after it. Its whole output list also holds the
+        # temp() table of discarded cells, which is gone once a run finishes: asking for that
+        # table here re-planned the Seurat conversion and the filter of a finished capture
+        # whenever this rule, or one of the filter's own files, was asked for.
+        barcodes = rules.predemux_filter_seurat.output.barcodes,
+        matrix = rules.predemux_filter_seurat.output.matrix
     output:
         out_dir/mode/"predemux/{capture}/features.tsv.gz"
     log:
