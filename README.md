@@ -923,6 +923,7 @@ and digest.
 | Molecules shared with lane mates (index hopping), per capture and per pair of mates | `summary/captures.preprocessing.index_hopping.tsv`, `summary/capture_pairs.preprocessing.index_hopping.tsv` |
 | Cell Ranger's cell-calling values per capture, where `params.qc.cell-calling.enabled` is true | `summary/captures.preprocessing.cell_calling.tsv` |
 | Records and reads the BAM pass read per capture | `summary/captures.preprocessing.bam_pass.tsv` |
+| Reads per flow cell and library type (the run split) | `summary/flowcells.preprocessing.run_split.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
@@ -1045,6 +1046,35 @@ of `workflow/scripts/qc_bam_pass.py`), its line in `QC_BAM_PASS_ACCUMULATORS` in
 settings and any extra inputs, an output per table on `qc_bam_pass`, its `QcTable` lines and
 dictionary rows, a subsection here and a unit test. A record's values are decoded once, on first use,
 by whichever accumulator asks first.
+
+#### Reads per flow cell (the run split)
+
+A capture sequenced on several flow cells draws each cell's reads from every flow cell in about the
+capture's own proportion. A cell of another library that reached one run only would draw all its reads
+from that run, and a cell filtered out of one run's reads would draw none from it. The accumulator
+`run_split` of the pass writes two tables:
+
+- `summary/qc/<capture>/flowcells.preprocessing.run_split.tsv`, also stacked in
+  `summary/flowcells.preprocessing.run_split.tsv`: one row per flow cell and library type of the BAM
+  headers' read groups, with records, reads, and for Gene Expression the reads with a `CB` tag, mapped
+  reads, reads confidently mapped to a feature (bit 1 of the `xf` tag) with and without a barcode, and
+  the flow cell's share of the capture's confidently mapped reads with a barcode: the capture's own
+  split. `run_split_status` is `assessed` when the Gene Expression read groups name two flow cells or
+  more, `precondition_not_met` when they name one (the confidently mapped columns are then empty and
+  `xf` is not read), and `not_assessed` on another library's rows.
+- `summary/qc/<capture>/droplets.preprocessing.run_split.tsv.gz`, only when the Gene Expression read
+  groups name two flow cells or more: one row per barcode of the pass's floor and per Gene Expression
+  flow cell, zeros included, with the barcode's confidently mapped reads from that flow cell, over
+  every flow cell, and the share. A capture on one flow cell has a header only.
+
+The flow cell of a read is that of its read group. Cell Ranger names a read group's flow cell and
+lane (`<sample>:<library>:<GEM group>:<flow cell>:<lane>`) from the first read of its FASTQ file, or
+`unknow_flowcell` when it cannot parse one, and not from each read's own name:
+`share_read_group_names_on_lane` of `read_groups.preprocessing.tsv` measures how far the two agree.
+A cell shows a split unlike the capture's only once it has enough reads; reads of another library
+spread thinly over many barcodes do not show. A read group without a flow cell or a library type in
+the header leaves both tables without rows. With `create-bam: false` both tables have a header only
+and no status row: the capture row of the pass says `bam_not_produced`.
 
 ### References
 
