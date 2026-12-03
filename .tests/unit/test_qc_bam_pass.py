@@ -11,6 +11,7 @@ for the last tests, pysam.
 """
 
 import gzip
+import io
 import itertools
 import multiprocessing
 import os
@@ -435,7 +436,8 @@ def test_barcode_list_check():
 
 
 def test_barcode_list_check_on_small_bams():
-    """A BAM against its own capture's list passes and writes the same tables as with no list; a
+    """A BAM against its own capture's list passes and writes the same tables as with no list, apart
+    from the capture row's count of reads outside the list (0 with the list, empty without); a
     disjoint list stops the pass before any table is written; the pass counts the Gene Expression
     reads whose CB is not in the list."""
     try:
@@ -457,7 +459,11 @@ def test_barcode_list_check_on_small_bams():
             outputs = [os.path.join(folder, f) for f in ("captures.preprocessing.bam_pass.tsv", "droplets.preprocessing.mismatches.tsv.gz")]
             bp.main([bam], outputs, "capA", specs, min_reads=2, raw_barcodes=listed)
             contents.append([open(p, "rb").read() for p in outputs])
-        assert contents[0] == contents[1]
+        assert contents[0][1] == contents[1][1]
+        rows = [pd.read_csv(io.BytesIO(c[0]), sep="\t", dtype=str, keep_default_na=False) for c in contents]
+        column = "n_bam_pass_reads_gene_expression_barcode_not_in_list"
+        assert rows[0].drop(columns=column).equals(rows[1].drop(columns=column))
+        assert (rows[0][column].iloc[0], rows[1][column].iloc[0]) == ("", "0")
         folder = os.path.join(tmp, "other")
         outputs = [os.path.join(folder, f) for f in ("captures.preprocessing.bam_pass.tsv", "droplets.preprocessing.mismatches.tsv.gz")]
         try:

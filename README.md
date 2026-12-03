@@ -859,8 +859,9 @@ is the droplets of 1 to 99 UMIs, the ambient set of DropletUtils' `emptyDrops` i
 | `droplets.preprocessing.tsv.gz` | droplet candidates | `n_umi_ambient_commonest_genes`, `share_umi_ambient_commonest_genes`, `is_in_ambient_rank_window`, `ambient_commonest_genes_status` |
 | `genes.preprocessing.ambient_rank_window.tsv.gz` | one per Gene Expression gene of the raw matrix, with zeros for the genes that have no UMI in the window, keyed `capture_id` and `gene_id`; no row when the profile is not assessed | `ambient_rank_window_gene_name`, `n_ambient_rank_window_umi_on_gene`, `share_ambient_rank_window_umi_on_gene`, `ambient_rank_window_rank_of_gene`, `is_ambient_rank_window_commonest_gene`, and `share_cells_umi_on_gene`, the gene's share of the UMIs pooled over Cell Ranger's cells |
 | `captures.preprocessing.ambient_rank_window.tsv` | one, keyed `capture_id` | the window's bounds and how they were chosen, its barcodes and UMIs, the UMIs and ties at each bound, the profile's mitochondrial share, its commonest genes and how many of them are mitochondrial (the droplet table's mitochondrial gene set); the share of its UMIs from barcodes above 100 UMIs, and its barcodes at or above the UMI floor, which are those with a row in the droplet table |
+| `droplets.preprocessing.ambient_rank_window.tsv.gz` | one per barcode of the window, those under the UMI floor included, keyed `capture_id` and `barcode`; no row when the window is empty | `n_ambient_rank_window_barcode_umi`, the barcode's Gene Expression UMIs. The BAM pass's barcode populations read it, so they need no raw matrix |
 
-The two sibling tables are in `summary/qc/<capture>/`. A gene with no UMI in the window has no row in
+The three sibling tables are in `summary/qc/<capture>/`. A gene with no UMI in the window has no row in
 the gene table.
 
 `share_umi_ambient_commonest_genes` is not `share_umi_top_genes`. It counts the same N genes, the
@@ -958,8 +959,8 @@ columns, built by `qc_cohort_copy`. A table opts in by the unit at the start of 
 listed in `QC_COHORT_COPY_UNITS` in `qc.smk`. The per-barcode and per-gene tables (`droplets.*`,
 `genes.*`) have no copy. The cohort run record (`summary/qc/run.json`) lists each copy with its rows
 and digest.
-The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells` and
-`read_classes`.
+The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells`, `read_classes`
+and `barcode_populations`.
 
 | To read, for every capture of the run | Open |
 |---------------------------------------|------|
@@ -975,6 +976,9 @@ The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells
 | Reads per flow cell and library type (the run split) | `summary/flowcells.preprocessing.run_split.tsv` |
 | Short cDNA per capture: the deep and shallow cells' TSO shares and the preparation index | `summary/captures.preprocessing.short_cdna.tsv` |
 | Reads per read class over each capture | `summary/read_classes.preprocessing.tsv` |
+| Reads per barcode population (Cell Ranger's cells, uncalled barcodes by the ambient UMI window, reads without a barcode, the ambient rank window) | `summary/barcode_populations.preprocessing.tsv` |
+| Reads per read class and barcode population | `summary/read_classes.preprocessing.populations.tsv` |
+| Short cDNA per barcode population | `summary/barcode_populations.preprocessing.short_cdna.tsv` |
 | The FASTQ set per capture: files by format and the read counts | `summary/captures.preprocessing.fastq.tsv` |
 | Satellite barcodes and their molecules per UMI bin | `summary/umi_bins.preprocessing.satellites.tsv` |
 | Reads of satellite edits per capture, for the cells and the decoys | `summary/captures.preprocessing.satellite_edits.tsv` |
@@ -1074,6 +1078,9 @@ Expression reads without a `CB` tag (their barcode could not be corrected), barc
 Expression read, and
 the barcodes and reads at or above the floor below. `n_bam_pass_records` equals the BAM index's total,
 `n_bai_records` of the sequencing table. Every capture's row is also in the cohort copy.
+`n_bam_pass_reads_gene_expression_barcode_not_in_list` counts, over the whole pass, the Gene
+Expression reads whose `CB` is not a barcode of the raw matrix's list. At 0, every barcode the BAM
+carries is a barcode of the raw matrix.
 
 `summary/qc/<capture>/droplets.preprocessing.mismatches.tsv.gz` has one row per barcode with at
 least `params.qc.bam-pass.read-floor` Gene Expression reads (default 10), mapped or not. The floor
@@ -1300,6 +1307,45 @@ a deletion and a substitution, is not searched.
 `qc_satellites` reads the first and the last table and adds the two routes, `base_deleted` and
 `base_inserted`, to its satellite tables (below). `params.qc.bam-pass.satellite-edits.enabled:
 false` leaves the accumulator and its three tables out.
+
+#### Barcode populations
+
+The accumulator `populations` puts every Gene Expression read of a capture in one of five barcode
+populations, by Cell Ranger's call and the barcode's Gene Expression UMIs, whatever its reads:
+
+| `barcode_population` | Its reads |
+|---|---|
+| `cellranger_cells` | reads of Cell Ranger's cells |
+| `uncalled_above_umi_window` | reads of other barcodes with more UMIs than the ambient UMI window's upper end |
+| `uncalled_in_umi_window` | reads of other barcodes with UMIs inside the window, both ends included |
+| `uncalled_below_umi_window` | reads of other barcodes with fewer UMIs than its lower end, down to none |
+| `no_corrected_barcode` | reads without a `CB` tag |
+
+The UMI window is `params.qc.ambient.umi-window` (see "Ambient profile over a UMI window" below). The
+call and the UMIs come from the droplet table (`is_cellranger_cell`, `n_umi`). The window cannot
+start under the UMI floor, so every barcode in or above it has a row there; a barcode without a row,
+or one the raw matrix does not list, is uncalled and under the window. The five populations' reads
+sum to the capture's Gene Expression reads. One more set, `ambient_rank_window`, cuts across them: the
+barcodes of `droplets.preprocessing.ambient_rank_window.tsv.gz`, the ambient profile's rank window
+(see "Ambient profile" above), which can lie under the droplet table's UMI floor. A barcode with many
+reads and few UMIs, such as a cell of another species, falls below the window.
+
+The accumulator reads the two tables once, before the chunks start, as `ancient()` inputs, and reads
+no record and no `.h5` file. It writes three tables, each also stacked in its cohort copy:
+
+- `summary/qc/<capture>/barcode_populations.preprocessing.tsv`: one row per population, with its
+  kind (`partition` for the five, `cross_cut` for the rank window), its UMI bounds, its barcodes in
+  the raw matrix and with a read in the BAM, its reads and their share of the capture's.
+- `summary/qc/<capture>/read_classes.preprocessing.populations.tsv`: one row per population and read
+  class, the counts of `read_classes.preprocessing.tsv` over the population's barcodes. Built with
+  the read classes.
+- `summary/qc/<capture>/barcode_populations.preprocessing.short_cdna.tsv`: the short-cDNA counts and
+  shares, pooled over each population's barcodes. `no_corrected_barcode` is `not_assessed`, since a
+  counted read carries a `CB`, and every row is `precondition_not_met` for a capture that is not 3'.
+
+A population sums every barcode with a read, under the pass's read floor too. So the
+`cellranger_cells` row equals the sum of the per-barcode table's rows over Cell Ranger's cells where
+every cell is at or above the floor, and is larger where some are below it.
 
 ### FASTQ set
 

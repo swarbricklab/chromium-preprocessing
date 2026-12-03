@@ -954,6 +954,7 @@ def main(
     sex_marker_capture_output=None,
     ambient_umi_window_genes_output=None,
     ambient_umi_window_capture_output=None,
+    ambient_window_barcodes_output=None,
 ):
     capture = load_capture(
         capture_id,
@@ -1016,6 +1017,12 @@ def main(
             build_ambient_umi_window_capture_table(capture),
             ambient_umi_window_capture_output,
             qc_ambient_umi_window.CAPTURE_TABLE,
+        )
+    if ambient_window_barcodes_output is not None:
+        write_table(
+            qc_ambient.window_barcode_table(capture_id, _ambient(capture), capture.barcodes, capture.gex_umis),
+            ambient_window_barcodes_output,
+            qc_ambient.WINDOW_BARCODE_TABLE,
         )
     window = capture.ambient_umi_window
     if window is not None:
@@ -1088,4 +1095,5 @@ if "snakemake" in globals():
         sex_marker_capture_output=snakemake.output.sex_marker_capture,
         ambient_umi_window_genes_output=snakemake.output.ambient_umi_window_genes,
         ambient_umi_window_capture_output=snakemake.output.ambient_umi_window_capture,
+        ambient_window_barcodes_output=snakemake.output.ambient_window_barcodes,
     )

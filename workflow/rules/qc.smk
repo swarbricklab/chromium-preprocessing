@@ -419,6 +419,10 @@ QC_TABLES = [
     QcTable("captures.preprocessing.sex_markers.tsv", rule="qc_droplets", domain="capture", absent_row_means="not_applicable"),
     QcTable("genes.preprocessing.ambient_umi_window.tsv.gz", rule="qc_droplets", domain="gene_expression_genes_of_assessed_profiles", absent_row_means="outside_domain", capture_status="captures.preprocessing.ambient_umi_window.ambient_umi_window_profile_status"),
     QcTable("captures.preprocessing.ambient_umi_window.tsv", rule="qc_droplets", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.ambient_umi_window.ambient_umi_window_profile_status"),
+    QcTable("droplets.preprocessing.ambient_rank_window.tsv.gz", rule="qc_droplets", domain="ambient_rank_window_barcodes", absent_row_means="outside_domain", capture_status="captures.preprocessing.ambient_rank_window.ambient_rank_window_profile_status"),
+    QcTable("barcode_populations.preprocessing.tsv", rule="qc_bam_pass", domain="barcode_populations", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
+    QcTable("barcode_populations.preprocessing.short_cdna.tsv", rule="qc_bam_pass", domain="barcode_populations", absent_row_means="not_applicable", capture_status="captures.preprocessing.short_cdna.short_cdna_capture_status", enabled=QC_BAM_PASS),
+    QcTable("read_classes.preprocessing.populations.tsv", rule="qc_bam_pass", domain="barcode_populations_by_read_class_of_dictionary", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_READ_CLASSES),
 ]
 
 
@@ -706,6 +710,8 @@ rule qc_droplets:
     of all barcodes and of Cell Ranger's cells, and one row names the sex markers the reference holds.
     A second descriptive ambient profile, over the barcodes Cell Ranger did not call whose UMIs lie in
     params.qc.ambient.umi-window, gives a droplet flag and two sibling tables of the same kinds.
+    A last sibling lists every barcode of the rank window with its UMIs, those under the UMI floor
+    included, for the BAM pass's barcode populations.
     """
     input:
         molecule_info = qc_input("molecule_info"),
@@ -720,7 +726,8 @@ rule qc_droplets:
         molecule_bins = qc_table("umi_bins.preprocessing.molecules").path,
         sex_marker_capture = qc_table("captures.preprocessing.sex_markers").path,
         ambient_umi_window_genes = qc_table("genes.preprocessing.ambient_umi_window").path,
-        ambient_umi_window_capture = qc_table("captures.preprocessing.ambient_umi_window").path
+        ambient_umi_window_capture = qc_table("captures.preprocessing.ambient_umi_window").path,
+        ambient_window_barcodes = qc_table("droplets.preprocessing.ambient_rank_window").path
     log:
         log_dir/"qc/qc_droplets/{capture}.log"
     params:
@@ -925,7 +932,7 @@ rule qc_captures:
 # QC_TABLES (the list at the top of this file) gets its copy with no change here. Each copy is
 # registered in QC_TABLES with copy_of set, so qc_targets() asks for it and the cohort run record
 # lists it with its rows and digest. A cohort table of its own (lane_mates) is not a copy.
-QC_COHORT_COPY_UNITS = ("captures", "capture_pairs", "read_groups", "umi_bins", "flowcells", "read_classes")
+QC_COHORT_COPY_UNITS = ("captures", "capture_pairs", "read_groups", "umi_bins", "flowcells", "read_classes", "barcode_populations")
 
 
 def _qc_cohort_copies():
@@ -1150,6 +1157,31 @@ if QC_SATELLITE_EDITS:
         },
     }
 QC_RUN_PARAMETERS["bam_pass_satellite_edits_enabled"] = QC_SATELLITE_EDITS
+
+
+# populations: each barcode's population (Cell Ranger's cells; uncalled barcodes above, inside and
+# under params.qc.ambient.umi-window; reads without a corrected barcode; and the ambient rank window
+# across them), from the droplet table (call and UMIs) and the rank window's barcode table, read
+# before the pass. It reads no record. The read classes and short cDNA write their counts by
+# population beside their tables. Both inputs are ancient(): a re-run of qc_droplets alone must not
+# re-plan the pass.
+QC_BAM_PASS_ACCUMULATORS["populations"] = {
+    "tables": ["barcode_populations.preprocessing"],
+    "settings": {"umi_window": list(QC_AMBIENT_UMI_WINDOW)},
+    "inputs": {
+        "droplets": ancient(qc_table("droplets.preprocessing").path),
+        "rank_window": ancient(qc_table("droplets.preprocessing.ambient_rank_window").path),
+    },
+}
+for _qc_name, _qc_table in (
+    ("short_cdna", "barcode_populations.preprocessing.short_cdna"),
+    ("read_classes", "read_classes.preprocessing.populations"),
+):
+    if _qc_name in QC_BAM_PASS_ACCUMULATORS:
+        QC_BAM_PASS_ACCUMULATORS[_qc_name]["tables"].append(_qc_table)
+        QC_BAM_PASS_ACCUMULATORS[_qc_name]["settings"] = dict(
+            QC_BAM_PASS_ACCUMULATORS[_qc_name]["settings"], population_tables=True
+        )
 QC_RUN_PARAMETERS["bam_pass_enabled"] = QC_BAM_PASS
 QC_RUN_PARAMETERS["bam_pass_read_floor"] = QC_BAM_PASS_READ_FLOOR
 QC_RUN_PARAMETERS["bam_pass_accumulators"] = {
@@ -1213,7 +1245,9 @@ rule qc_bam_pass:
     barcode and per capture (params.qc.bam-pass.read-classes); and reads outside the called cells
     whose raw barcode is a called cell's barcode with one base deleted or inserted, per uncalled
     barcode and source, per cell and per capture, with a decoy null (3' and 5' libraries;
-    params.qc.bam-pass.satellite-edits).
+    params.qc.bam-pass.satellite-edits). Reads, read classes and short cDNA are also summed by barcode
+    population: Cell Ranger's cells, uncalled barcodes by the ambient UMI window, reads without a
+    corrected barcode, and the ambient rank window across them.
     Stops, and writes nothing, when a chunk reads another number of records than the BAM index
     counts or a process dies. With create-bam: false no BAM is declared and the capture row says
     bam_not_produced.
