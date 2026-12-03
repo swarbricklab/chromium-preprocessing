@@ -174,9 +174,15 @@ rule predemux_sex_calls:
     fallbacks below keep it working for configs that omit the block.
     """
     input:
-        barcodes = rules.predemux_filter_seurat.output.barcodes,
-        matrix = rules.predemux_filter_seurat.output.matrix,
-        features = rules.copy_original_features.output,
+        # Paths (str), not the rules' output objects. Snakemake 7 makes an output object an
+        # explicit dependency and plans its producer even when --allowed-rules leaves that rule
+        # out, so a re-run of this rule alone on a finished tree planned the predemux filter, the
+        # restructure rules and Cell Ranger whenever their inputs looked newer (a fresh checkout).
+        # As paths, the same producers are found by their output patterns, and --allowed-rules
+        # predemux_sex_calls reads the kept files as they are.
+        barcodes = str(rules.predemux_filter_seurat.output.barcodes),
+        matrix = str(rules.predemux_filter_seurat.output.matrix),
+        features = str(rules.copy_original_features.output[0]),
     output:
         sex_calls = out_dir/mode/"predemux/{capture}/sex_calls.csv"
     log:
