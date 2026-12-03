@@ -334,6 +334,8 @@ QC_TABLES = [
     QcTable("captures.preprocessing.cell_calling.tsv", rule="qc_cell_calling", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.cell_calling.cell_calling_status", enabled=QC_CELL_CALLING),
     QcTable("captures.preprocessing.bam_pass.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
     QcTable("droplets.preprocessing.mismatches.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor", absent_row_means="outside_domain", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
+    QcTable("flowcells.preprocessing.run_split.tsv", rule="qc_bam_pass", domain="read_group_flowcell_library_types", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
+    QcTable("droplets.preprocessing.run_split.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor_by_gene_expression_flowcell", absent_row_means="outside_domain", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
 ]
 
 
@@ -823,7 +825,7 @@ rule qc_captures:
 # QC_TABLES (the list at the top of this file) gets its copy with no change here. Each copy is
 # registered in QC_TABLES with copy_of set, so qc_targets() asks for it and the cohort run record
 # lists it with its rows and digest. A cohort table of its own (lane_mates) is not a copy.
-QC_COHORT_COPY_UNITS = ("captures", "capture_pairs", "read_groups", "umi_bins")
+QC_COHORT_COPY_UNITS = ("captures", "capture_pairs", "read_groups", "umi_bins", "flowcells")
 
 
 def _qc_cohort_copies():
@@ -937,6 +939,7 @@ QC_BAM_PASS_READ_FLOOR = int(QC_SETTINGS["bam-pass"]["read-floor"])
 QC_MISMATCH_CONTIGS = list(QC_SETTINGS["reference"]["mismatch-contigs"])
 QC_BAM_PASS_ACCUMULATORS = {
     "mismatches": {"settings": {"contigs": QC_MISMATCH_CONTIGS}},
+    "run_split": {},
 }
 QC_RUN_PARAMETERS["bam_pass_enabled"] = QC_BAM_PASS
 QC_RUN_PARAMETERS["bam_pass_read_floor"] = QC_BAM_PASS_READ_FLOOR
@@ -969,7 +972,8 @@ rule qc_bam_pass:
     One pass over every record of the capture's BAMs (the assigned and the unassigned BAM of a multi
     capture), in one process per contig and one for the unmapped reads without a position. Writes a
     capture row of records and reads read, and each accumulator's tables: mismatches, aligned and
-    soft-clipped bases per barcode. Stops, and writes nothing, when a chunk reads another number of
+    soft-clipped bases per barcode, and reads per flow cell for the capture and, when it was
+    sequenced on two flow cells or more, per barcode. Stops, and writes nothing, when a chunk reads another number of
     records than the BAM index counts or a process dies. With create-bam: false no BAM is declared
     and the capture row says bam_not_produced.
     It also stops, before any chunk is read, when more than 1 per cent of the first 100,000 records
@@ -980,7 +984,9 @@ rule qc_bam_pass:
         unpack(_qc_bam_pass_inputs)
     output:
         capture = qc_table("captures.preprocessing.bam_pass").path,
-        mismatches = qc_table("droplets.preprocessing.mismatches").path
+        mismatches = qc_table("droplets.preprocessing.mismatches").path,
+        run_split_flowcells = qc_table("flowcells.preprocessing.run_split").path,
+        run_split_droplets = qc_table("droplets.preprocessing.run_split").path
     log:
         log_dir/"qc/qc_bam_pass/{capture}.log"
     # Processes at once. Keep equal to this rule's threads in profiles/workflow/config.yaml, which
