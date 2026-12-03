@@ -133,3 +133,7 @@ set-resources:
         threads: "1"
         mem: "1GB"  # measured 15 MB peak and 4 s for 20 capture records; a local rule
         runtime: "10m"
+    qc_droplets:
+        threads: "1"
+        mem: "24GB"  # measured 13.4 GB peak and 47 s of CPU on a molecule file of 424 million molecules (1.8 GB); about 32 bytes per molecule
+        runtime: "30m"

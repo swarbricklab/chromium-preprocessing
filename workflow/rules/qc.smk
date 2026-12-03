@@ -177,6 +177,7 @@ class QcTable(
 # Diagnostics tables, one line per table. To add a table, append its line here.
 QC_TABLES = [
     QcTable("umi_bins.preprocessing.tsv", rule="qc_umi_bins", domain="raw_matrix_barcodes", absent_row_means="not_applicable"),
+    QcTable("droplets.preprocessing.tsv.gz", rule="qc_droplets", domain="droplet_candidates", absent_row_means="not_applicable"),
 ]
 
 
@@ -425,3 +426,28 @@ rule qc_cohort_run_record:
         "../envs/qc.yaml"
     script:
         "../scripts/qc_run_record.py"
+
+
+rule qc_droplets:
+    """
+    One row per droplet candidate: every barcode with at least the UMI floor of Gene Expression
+    UMIs, every Cell Ranger cell and, when predemux is on, every barcode of the predemux list. It
+    gives UMIs, genes, reads, reads per UMI, the shares of molecules with one read and of
+    non-transcriptomic molecules, the UMI rank and the memberships. Gene Expression UMIs are
+    counted from the molecule file and from the raw matrix, and the rule stops if they differ.
+    """
+    input:
+        molecule_info = qc_input("molecule_info"),
+        raw_matrix = qc_input("raw_matrix"),
+        cell_barcodes = qc_input("cell_barcodes"),
+        predemux_barcodes = qc_input("predemux_barcodes")
+    output:
+        table = qc_table("droplets.preprocessing").path
+    log:
+        log_dir/"qc/qc_droplets/{capture}.log"
+    params:
+        umi_floor = QC_UMI_FLOOR
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_droplets.py"
