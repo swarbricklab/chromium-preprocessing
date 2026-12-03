@@ -163,7 +163,7 @@ set-resources:
     qc_index_hopping:
         threads: "1"
         mem: "6GB"  # measured 2.0 to 2.6 GB peak and 203 to 242 s of CPU per capture (18 to 247 million molecules, each joined with nine lane mates of 1.0 to 1.2 billion); CPU grows by about 0.2 s per million molecules of the mates
-        runtime: "120m"
+        runtime: "8h"  # with libraries: all a dual-index capture is joined with every lane mate: one with 51 mates was 8 of 14 chunks in at 2 h; a lane may carry 55
         queue: "normalsr"
     qc_captures:
         threads: "1"
