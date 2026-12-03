@@ -19,6 +19,12 @@ shell.prefix(
     'lcr(){{ rm -rf "$2"; cp -al "$1" "$2" 2>/dev/null || cp -r "$1" "$2"; }}; '
 )
 
+# The Cell Ranger environment module of the Cell Ranger rules, built once here. It must not be an
+# f-string inside `envmodules:`: under Python 3.12 Snakemake 7's parser puts spaces around the
+# braces of an f-string, so "cellranger/<version>" reached `module load` as two names, "cellranger/"
+# and "<version>". The first loads the default Cell Ranger module, whatever version the config asks for.
+CELLRANGER_MODULE = "cellranger/" + str(config["modules"]["cellranger"])
+
 # Determine which assays are present in libraries.csv
 def find_assays(libraries):
     assays=libraries['feature_types'].unique()

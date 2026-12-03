@@ -10,7 +10,7 @@ rule cellranger_count:
     params:
         count_options=get_options('gene-expression')
     envmodules:
-        f"cellranger/{config['modules']['cellranger']}",
+        CELLRANGER_MODULE,
         "qsub/ext"
     log:
         "logs/chromium-preprocessing/cellranger_count/{capture}.log"
