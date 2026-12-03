@@ -71,4 +71,6 @@ params:
       libraries: all   # the three captures share a lane, so their molecules are joined
     cell-calling:
       enabled: true
+    fastq:
+      full-count: true   # count every FASTQ record (the multi test keeps the default, off)
     

@@ -173,6 +173,17 @@
               },
               "additionalProperties": false
             },
+            "fastq": {
+              "type": "object",
+              "description": "The FASTQ-set tables.",
+              "properties": {
+                "full-count": {
+                  "description": "Read every FASTQ file of the capture in full and count its records. Otherwise a plain-text file's records are estimated from its size and a compressed file's are left empty.",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            },
             "bam-pass": {
               "type": "object",
               "description": "One pass over every record of each capture's BAMs, which hands each record to accumulators that write tables of their own.",

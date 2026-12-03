@@ -49,6 +49,7 @@ REFUSED = [
     {"bam-pass": False},
     {"read-floor": 10},
     {"bam-pass": {"read-classes": True}},
+    {"fastq-full-count": True},
 ]
 
 
