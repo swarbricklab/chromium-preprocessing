@@ -3,9 +3,12 @@
 One row per capture (in captures-sheet order):
   - the filter outcome from predemux_filter_seurat (cells in/out, discarded per filter);
   - each threshold sweep from predemux_gather_qc_metrics, pivoted wide. The columns are
-    named for the comparison pdmx_metrics.R actually makes: min-type filters count cells
-    with value <= threshold (`sweep_genes_le_300`), max-type count value >= threshold
-    (`sweep_mito_ge_10`). Values are the proportion of the capture's cells.
+    named for the comparison pdmx_metrics.R makes, the same as the filter's: min-type
+    filters count cells with value < threshold (`sweep_genes_lt_300`) and max-type
+    filters count value > threshold (`sweep_mito_gt_10`), so a cell exactly at a
+    threshold is kept. Values are the proportion of the capture's cells. Each threshold
+    is tested alone over all the capture's cells, while the filter applies genes, mito
+    and UMIs in turn.
 
 The per-capture inputs stay temp(); this table is what persists.
 """
@@ -16,9 +19,9 @@ logging.basicConfig(filename=str(snakemake.log[0]), level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(message)s")
 
 captures = list(snakemake.params.captures)
-SWEEPS = (("genes", "le", snakemake.input.gene_csvs),
-          ("mito", "ge", snakemake.input.mito_csvs),
-          ("umi", "le", snakemake.input.umi_csvs))
+SWEEPS = (("genes", "lt", snakemake.input.gene_csvs),
+          ("mito", "gt", snakemake.input.mito_csvs),
+          ("umi", "lt", snakemake.input.umi_csvs))
 
 
 def fmt(t):

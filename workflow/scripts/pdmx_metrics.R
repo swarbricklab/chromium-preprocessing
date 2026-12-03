@@ -106,7 +106,11 @@ tryCatch({
            stop("Metadata column 'nCount_RNA' not found.", call.=FALSE)
         }
 
-        # Function to calculate cumulative proportion discarded
+        # Function to calculate cumulative proportion discarded.
+        # Each threshold is tested alone over all of the capture's Cell Ranger cells.
+        # pdmx_filter.R applies the genes, mito and UMI filters in turn, so its
+        # per-filter counts are over the cells left by the filters before it.
+        # As in pdmx_filter.R, a cell exactly at a threshold is kept.
         calculate_cumulative_discard <- function(metadata_vector, thresholds, filter_type) {
             results <- numeric(length(thresholds))
             # Handle potential NAs in metadata (e.g., percent.mt if counts were 0)
@@ -116,9 +120,9 @@ tryCatch({
             for (i in seq_along(thresholds)) {
                 thresh <- thresholds[i]
                 if (filter_type == "min") { # e.g., min_genes (discard if < thresh)
-                    discarded_count <- sum(metadata_vector <= thresh, na.rm = TRUE)
+                    discarded_count <- sum(metadata_vector < thresh, na.rm = TRUE)
                 } else if (filter_type == "max") { # e.g., max_mito (discard if > thresh)
-                    discarded_count <- sum(metadata_vector >= thresh, na.rm = TRUE)
+                    discarded_count <- sum(metadata_vector > thresh, na.rm = TRUE)
                 } else {
                    stop("Invalid filter_type specified.")
                 }

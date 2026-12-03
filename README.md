@@ -248,8 +248,12 @@ regenerated filter outputs.
 The per-capture QC tables those rules produce are rolled up by `predemux_summarise` into
 one cohort table, `summary/predemux_summary.csv`. It has one row per capture: the filter
 outcome (cells in and out, discards per filter) and the genes, mito and UMI threshold
-sweeps, pivoted wide. That table and `summary/metrics/cr_summary.csv` are kept. The
-per-capture tables stay `temp()`.
+sweeps, pivoted wide. A sweep column is the share of the capture's Cell Ranger cells that
+one filter, applied alone, would discard at that threshold. It compares as the filter
+does, so a cell exactly at a threshold is kept: `sweep_genes_lt_300` is the share with
+fewer than 300 genes, and `sweep_mito_gt_10` the share with more than 10 per cent of
+their UMIs on mitochondrial genes. That table and `summary/metrics/cr_summary.csv` are
+kept. The per-capture tables stay `temp()`.
 
 A worked example, adding 2 captures to a 148-capture dataset:
 
