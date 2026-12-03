@@ -415,6 +415,9 @@ Per-capture tables go in `<results>/summary/qc/<capture>/` and cohort tables in 
 The tables' settings sit under `params.qc`, each with a default: the config templates list every
 setting with its default, and a block or key left out keeps it. A key the module does not know,
 such as an old name or a key in the wrong block, stops the run.
+Every setting that names a gene or a contig is in `params.qc.reference`, so a run on another genome
+or species edits that block and two settings of the predemux filter, `params.predemux.mito-pattern`
+and `params.predemux.sex`.
 
 The first table is `umi_bins.preprocessing.tsv`: barcodes, Gene Expression UMIs and Cell Ranger
 cells per bin of Gene Expression UMIs, over every barcode of the raw matrix, with a flag for the bins
@@ -480,7 +483,7 @@ not a table and has no rows in the column dictionary.
 | `consumer_commit` | `params.qc.provenance.consumer-commit`, empty when not set |
 | `capture_id`, `mode` | the capture and `count` or `multi` |
 | `tools.cellranger` | version, chemistry and reference hashes from the molecule file's `metrics_json`, checked against the raw matrix's `software_version` and `chemistry_description` attributes |
-| `parameters` | the UMI floor, whether predemux and BAMs are on, and the predemux thresholds when predemux is on |
+| `parameters` | the UMI floor, whether predemux and BAMs are on, the predemux thresholds when predemux is on, and every further setting a table's rows depend on (for the sequencing-layout tables: the number of leading records and the mitochondrial and ribosomal-DNA contig names) |
 | `inputs` | an identity for each kept file the diagnostics read (below) |
 | `tables` | per table: `n_rows`, `domain`, `absent_row_means`, `capture_status` (the capture's value of the status column the table's `QC_TABLES` line names, or `assessed` when it names none) and `sha256` of the decompressed content. Each table's header is checked against the column dictionary before the record is written |
 | `run_id` | the first 16 hex digits of the sha256 of `module`, `units_version`, `capture_id`, `mode`, `tools`, `parameters` and `inputs`, without the skipped keys |
@@ -572,6 +575,52 @@ and Python read the same way (literals, `.`, `^`, `$`, alternation, groups, quan
 lists without a backslash, and a backslash only before a metacharacter); the rule refuses any other
 backslash escape, a backslash inside a bracket list, `[:`, `[.`, `[=` and `(?`. The thresholds are
 not repeated on each row. With `predemux: false` the table is not built.
+
+### Sequencing layout
+
+Three tables say how each capture was sequenced, as its BAMs record it. They are written by
+`qc_sequencing_layout` (in `workflow/envs/qc_bam.yaml`, with pysam) and `qc_lane_mates`.
+
+- `summary/qc/<capture>/read_groups.preprocessing.tsv`: one row per read group of the BAM headers,
+  keyed by `capture_id` and the native `read_group_id`, with its flow cell and lane, the library it
+  belongs to and that library's type (from the header's `library_info` lines, so the Gene Expression
+  and antibody libraries of a multi capture stay apart), and which BAM lists it.
+- `summary/qc/<capture>/captures.preprocessing.sequencing.tsv`: one row per capture with the number
+  of flow cells and lanes, the instrument ids and read-name layout, the length and aligned length of
+  the transcript read, the sample-index read if a record carries one, and the unmapped,
+  mitochondrial and ribosomal-DNA shares of the BAM index's records.
+- `summary/lane_mates.preprocessing.tsv`: for each capture, flow cell, lane and library type, how
+  many other captures of this run had a read group on that lane. A capture's lane mates are the
+  other captures in its groups of `flowcell_id`, `lane` and `library_type`.
+
+How they are read, and what they cannot see:
+
+- Only BAM headers, BAM indexes and the first 200,000 records of each BAM (the module constant
+  `bam_head_records`) are read. In a position-sorted BAM those records are the alignments at the
+  start of the first contig: a sample of the first records, not of the whole BAM.
+- The flow cell and lane are the last two fields of the read group ID, which Cell Ranger writes as
+  `<sample>:<library>:<GEM group>:<flow cell>:<lane>`. Cell Ranger names one flow cell and lane per
+  FASTQ file, not per read, so a FASTQ file that holds reads of several lanes sits under one lane.
+  `share_read_group_names_on_lane` and `share_names_on_read_group_lane` measure that from the read
+  names (Illumina's layout `<instrument>:<run>:<flow cell>:<lane>:<tile>:<x>:<y>`).
+- The index shares, the columns named `*_bai_*`, count the records of the BAM index (`.bai`) as
+  `samtools idxstats` does, duplicate-flagged records included. Cell Ranger 9.0.1 writes one record
+  per read, also for a read aligned to several places, so its records are reads. Cell Ranger writes
+  the reads of antibody and other feature-barcode libraries as unmapped records, so a multi
+  capture's unmapped share includes them (`is_gene_expression_only`).
+- The mitochondrial and ribosomal-DNA contigs are `params.qc.reference.mitochondrial-contigs`
+  (default `chrM` and `MT`) and `params.qc.reference.rdna-contigs` (default `GL000220.1` and
+  `KI270733.1`, unplaced GRCh38 contigs where 45S ribosomal RNA reads align). Names absent from the
+  header are ignored.
+- Cell Ranger 9.0.1's BAMs carry no sample-index read (no `BC` tag), so `sample_index_status` reads
+  `unavailable_in_source_run`. The index sequences are in the FASTQ set. Whether a second index was
+  read is also recorded in the web summary (a quality value for the second index read is present or
+  absent).
+- A multi capture's assigned and unassigned BAMs list the same read groups: they are listed once,
+  the leading records of both are pooled and the index counts are summed. With `create-bam: false`
+  the read-group table has a header only and the capture row says `bam_not_produced`.
+- The lane-mate table sees only the captures of this run. A library of another project, or a capture
+  processed in another output folder, that shared a lane is invisible.
 
 ### References
 

@@ -94,3 +94,7 @@ params:
   #   provenance:
   #     consumer-commit: ""     # this repository's commit, written into each run.json
   #     input-digests: ""       # TSV of capture_id, path (relative to outs.results), digest
+  #   reference:                # every setting that names a gene or a contig: edit it for another genome;
+  #                             # predemux.mito-pattern and predemux.sex stay with the predemux filter
+  #     mitochondrial-contigs: [chrM, MT]       # contigs counted as mitochondrial in the BAM index shares
+  #     rdna-contigs: [GL000220.1, KI270733.1]  # contigs counted as ribosomal DNA (unplaced GRCh38 contigs)

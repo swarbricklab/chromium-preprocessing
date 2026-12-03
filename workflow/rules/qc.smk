@@ -55,11 +55,18 @@ QC_DEFAULTS = {
         "consumer-commit": "",
         "input-digests": "",
     },
+    "reference": {
+        "mitochondrial-contigs": ["chrM", "MT"],
+        "rdna-contigs": ["GL000220.1", "KI270733.1"],
+    },
 }
 # Numbers that fix what a column means or how a file is sampled. They are module constants and not
 # settings, so that a column name keeps one meaning in every run. Every run record lists them under
 # these names among its parameters.
 QC_CONSTANTS = {
+    # Leading records read from each BAM for the read names, instruments and read lengths of the
+    # sequencing-layout tables: a sample of the first records, not of the whole BAM.
+    "bam_head_records": 200000,
 }
 
 
@@ -179,6 +186,13 @@ QC_TABLES = [
     QcTable("umi_bins.preprocessing.tsv", rule="qc_umi_bins", domain="raw_matrix_barcodes", absent_row_means="not_applicable"),
     QcTable("droplets.preprocessing.tsv.gz", rule="qc_droplets", domain="droplet_candidates", absent_row_means="not_applicable"),
     QcTable("droplets.preprocessing.predemux.tsv.gz", rule="qc_predemux_cell_values", domain="cellranger_cells", absent_row_means="outside_domain", enabled=QC_PREDEMUX),
+    QcTable("read_groups.preprocessing.tsv", rule="qc_sequencing_layout", domain="bam_read_groups", absent_row_means="not_applicable", capture_status="captures.preprocessing.sequencing.bam_header_status"),
+    QcTable("captures.preprocessing.sequencing.tsv", rule="qc_sequencing_layout", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.sequencing.bam_header_status"),
+    QcTable(
+        "lane_mates.preprocessing.tsv", rule="qc_lane_mates", domain="run_read_group_lanes",
+        absent_row_means="not_applicable",
+        per_capture=False,
+    ),
 ]
 
 
@@ -492,3 +506,50 @@ rule qc_predemux_cell_values:
         "../envs/qc.yaml"
     script:
         "../scripts/qc_predemux_cell_values.py"
+QC_MITOCHONDRIAL_CONTIGS = list(QC_SETTINGS["reference"]["mitochondrial-contigs"])
+QC_RDNA_CONTIGS = list(QC_SETTINGS["reference"]["rdna-contigs"])
+QC_RUN_PARAMETERS["reference_mitochondrial_contigs"] = QC_MITOCHONDRIAL_CONTIGS
+QC_RUN_PARAMETERS["reference_rdna_contigs"] = QC_RDNA_CONTIGS
+
+
+rule qc_sequencing_layout:
+    """
+    The sequencing layout of one capture, read from its BAMs' headers, their indexes and their
+    leading records, never a whole BAM: one row per read group (flow cell, lane, library and its
+    type, which BAM lists it), and one row for the capture (flow cells and lanes, instruments,
+    read length, the index's unmapped, mitochondrial and ribosomal-DNA shares). Multi reads the
+    assigned and the unassigned BAM. With create-bam: false no BAM is declared and both tables
+    say bam_not_produced.
+    """
+    input:
+        bams = qc_input("bams")
+    output:
+        read_groups = qc_table("read_groups.preprocessing").path,
+        capture = qc_table("captures.preprocessing.sequencing").path
+    log:
+        log_dir/"qc/qc_sequencing_layout/{capture}.log"
+    params:
+        head_records = QC_CONSTANTS["bam_head_records"],
+        mitochondrial_contigs = QC_MITOCHONDRIAL_CONTIGS,
+        rdna_contigs = QC_RDNA_CONTIGS
+    conda:
+        "../envs/qc_bam.yaml"
+    script:
+        "../scripts/qc_sequencing_layout.py"
+
+
+rule qc_lane_mates:
+    """
+    Which of this run's captures shared each flow-cell lane, by library type, from every capture's
+    read-group table. A capture outside this run that shared a lane is invisible here.
+    """
+    input:
+        read_groups = expand(qc_table("read_groups.preprocessing").path, capture=captures.index)
+    output:
+        table = qc_table("lane_mates.preprocessing").path
+    log:
+        log_dir/"qc/qc_lane_mates/lane_mates.log"
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_lane_mates.py"
