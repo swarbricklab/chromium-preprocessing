@@ -19,7 +19,7 @@ rule select_libraries:
     input:
         csv=config['deps']['libraries']
     output:
-        csv=temp(out_dir/"csv/{capture}/libraries.csv")
+        csv=cr_temp(out_dir/"csv/{capture}/libraries.csv")
     run:
         import pandas as pd
         import os
@@ -53,7 +53,10 @@ rule select_libraries:
 # Create INI section of multi config
 rule create_ini:
     output:
-        ini=temp(out_dir/"csv/config.ini")
+        ini=cr_temp(out_dir/"csv/config.ini")
+    params:
+        # What the file is written from, so that a change of reference or setting rebuilds a kept config.ini
+        settings=str(sorted((a, str(r), str(config["params"].get(a))) for a, r in config["ref"].items() if a in assays))
     run:
         import os
         with open(output.ini, "w") as ini:
@@ -75,7 +78,7 @@ rule combine_dynamic_config:
         csv=rules.select_libraries.output.csv,
         ini=rules.create_ini.output.ini
     output:
-        conf=temp(out_dir/"csv/{capture}/multi_config.csv")
+        conf=cr_temp(out_dir/"csv/{capture}/multi_config.csv")
     shell:
         """
         cat {input.ini} {input.csv} > {output.conf}
@@ -86,7 +89,7 @@ rule cellranger_multi:
     input:
         conf=rules.combine_dynamic_config.output.conf
     output:
-        cr_dir=temp(directory(out_dir/"tmp/{capture}"))
+        cr_dir=cr_temp(directory(out_dir/"tmp/{capture}"))
     envmodules:
         f"cellranger/{config['modules']['cellranger']}",
         "qsub/ext"

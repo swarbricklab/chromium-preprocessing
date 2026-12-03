@@ -96,6 +96,10 @@
             "predemux": {
               "type": "boolean",
               "description": "If true, predemux cell filtering is enabled."
+            },
+            "keep-cellranger-outs": {
+              "type": "boolean",
+              "description": "If true, Cell Ranger's output folder (tmp/<capture>) and the config files it ran from are kept instead of deleted after restructuring, so outputs added later need no Cell Ranger rerun."
             }
           },
           "required": []

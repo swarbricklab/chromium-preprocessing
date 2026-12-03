@@ -6,7 +6,7 @@ rule cellranger_count:
         fastqs=get_fastqs,
         transcriptome=config['ref']['gene-expression']
     output:
-        cr_dir=temp(directory(out_dir/"tmp/{capture}"))
+        cr_dir=cr_temp(directory(out_dir/"tmp/{capture}"))
     params:
         count_options=get_options('gene-expression')
     envmodules:

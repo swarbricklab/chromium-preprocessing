@@ -23,6 +23,17 @@ shell.prefix(
     'lcr(){{ rm -rf "$2"; cp -al "$1" "$2" 2>/dev/null || cp -r "$1" "$2"; }}; '
 )
 
+# With params.extras.keep-cellranger-outs, Cell Ranger's output folder (its outs/, since the
+# pipestance internals are removed after each run) and the config files it ran from are kept
+# as ordinary outputs instead of temp(). A target added to the workflow later is then
+# restructured from the kept folder, with no Cell Ranger rerun, and counting a new capture
+# does not rebuild the config of a capture already counted. The restructured outputs are
+# hardlinks into the folder, so keeping it costs little extra space.
+def cr_temp(path):
+    if config['params']['extras'].get('keep-cellranger-outs', False):
+        return path
+    return temp(path)
+
 # Determine which assays are present in libraries.csv
 def find_assays(libraries):
     assays=libraries['feature_types'].unique()
