@@ -75,6 +75,7 @@ The following sub-blocks can be specified:
 - [annotate](#annotate)
 - [hto](#hto)
 - [ocm](#ocm)
+- [keep-cellranger-outs](#keep-cellranger-outs)
 
 A summary of each sub-block is given below.
 See the comments in the templates for details of each item.
@@ -86,6 +87,7 @@ The `extras` sub-block defines which of the following optional `cellranger` feat
 - [annotate](#annotate): use 10X Cloud for automated cell-type annotations
 - [hto](#hto): use hashtag oligos for HTO demux
 - [ocm](#ocm):  on-chip multiplexing (OCM)
+- [keep-cellranger-outs](#keep-cellranger-outs): keep Cell Ranger's output folder after restructuring
 
 The detailed specifications for each "extra" option are made in separate blocks for each option.
 See the links above for details.
@@ -174,6 +176,16 @@ Set `params.extras.ocm: true` to enable **OCM (On-Chip Multiplexing) demultiplex
 `cellranger multi` config to split each capture into per-sample outputs. Requires
 `ocm_barcode_ids` and `sample` columns in the [captures](#captures-capturescsv) samplesheet.
 Mutually exclusive with `hto`.
+
+##### keep-cellranger-outs
+
+Set `params.extras.keep-cellranger-outs: true` to keep each capture's Cell Ranger output folder
+(`<results>/tmp/<capture>`, its `outs/` once the pipestance internals are removed) and the config
+files it ran from (`<results>/csv/`), instead of deleting them after the outputs are restructured.
+A target added to the workflow later is then restructured from the kept folder without running
+Cell Ranger again, and counting a new capture does not rebuild the config of a capture already
+counted. The restructured outputs are hardlinks into the folder, so it costs little extra space.
+Off by default.
 
 ## Samplesheets
 

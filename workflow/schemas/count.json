@@ -94,6 +94,10 @@
               "type": "boolean",
               "description": "If true, annotation is performed."
             },
+            "keep-cellranger-outs": {
+              "type": "boolean",
+              "description": "If true, Cell Ranger's output folder (tmp/<capture>) and the config files it ran from are kept instead of deleted after restructuring, so outputs added later need no Cell Ranger rerun."
+            }
           },
           "predemux": {
             "type": "boolean",
