@@ -41,6 +41,7 @@ except ImportError:
 # Settings blocks a run refuses: an unknown key, old names and old shapes, keys out of their block.
 REFUSED = [
     {"no-such-setting": 1},
+    {"index-hopping": "off"},
 ]
 
 
