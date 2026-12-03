@@ -483,7 +483,7 @@ not a table and has no rows in the column dictionary.
 | `consumer_commit` | `params.qc.provenance.consumer-commit`, empty when not set |
 | `capture_id`, `mode` | the capture and `count` or `multi` |
 | `tools.cellranger` | version, chemistry and reference hashes from the molecule file's `metrics_json`, checked against the raw matrix's `software_version` and `chemistry_description` attributes |
-| `parameters` | the UMI floor, whether predemux and BAMs are on, the predemux thresholds when predemux is on, and every further setting a table's rows depend on (for the sequencing-layout tables: the number of leading records and the mitochondrial and ribosomal-DNA contig names; for the droplet table: the gene-set patterns, the number of top genes and the sex markers) |
+| `parameters` | the UMI floor, whether predemux and BAMs are on, the predemux thresholds when predemux is on, and every further setting a table's rows depend on (for the sequencing-layout tables: the number of leading records and the mitochondrial and ribosomal-DNA contig names; for the droplet table: the gene-set patterns, the number of top genes, the sex markers, and the ambient profile's rank window setting and number of commonest genes) |
 | `inputs` | an identity for each kept file the diagnostics read (below) |
 | `tables` | per table: `n_rows`, `domain`, `absent_row_means`, `capture_status` (the capture's value of the status column the table's `QC_TABLES` line names, or `assessed` when it names none) and `sha256` of the decompressed content. Each table's header is checked against the column dictionary before the record is written |
 | `run_id` | the first 16 hex digits of the sha256 of `module`, `units_version`, `capture_id`, `mode`, `tools`, `parameters` and `inputs`, without the skipped keys |
@@ -780,6 +780,74 @@ counterpart.
 The run record lists the four patterns, the number of top genes and the markers under `parameters`
 (`reference_gene_sets`, `top_genes`, `sex_markers`).
 
+### Ambient profile
+
+The droplet table also gives the share of each barcode's UMIs on the commonest genes of an ambient
+profile over Cell Ranger's rank window, and two sibling tables describe that profile. The profile is
+descriptive. It is built from a stated window of UMI ranks and is not Cell Ranger's ambient set.
+Other tools take their ambient barcodes from other ranges, so the sets can be disjoint: SoupX's soup
+is the droplets of 1 to 99 UMIs, the ambient set of DropletUtils' `emptyDrops` is the barcodes of
+100 UMIs or fewer, and sc_pileup's empty droplets are those of 10 to 100 UMIs.
+
+- **The window.** The raw matrix's barcodes are ordered by Gene Expression UMIs, most first, with ties
+  broken by barcode in C (byte) order. The window holds the barcodes at the ranks `first-rank` to
+  `last-rank` of that order, counted from 1 and both included. By default these are the ranks Cell
+  Ranger 9.0.1 takes as ambient for the capture's chemistry (`cell_calling.get_empty_drops_range`,
+  without probe barcodes): 45,001 to 90,000 for most chemistries, 80,001 to 160,000 for HT, 3' v4 and
+  5' v3, and 4,501 to 9,000 for 3' v3 LT. Any other chemistry description, or none, gets 45,001 to
+  90,000, and the capture's row records the description read. The chemistry is the one the molecule
+  file records for cell calling. `params.qc.ambient.rank-window` is `auto` for these ranks, or sets
+  other ranks with `first-rank` and `last-rank`.
+- **Why not Cell Ranger's own set.** Cell Ranger orders the barcodes with an unstable sort, so which
+  of the barcodes tied at a bound's UMI count fall inside its set depends on the sort implementation
+  and the CPU, and thousands of barcodes can tie there. The capture's row records how many barcodes
+  are tied at each bound and how many of them the tie rule here puts inside, so a reader sees how
+  much the rule matters.
+- **The profile** is each Gene Expression gene's UMIs summed over the window's barcodes, as counted
+  (Cell Ranger smooths its profile before its test). Genes with a UMI in the window are ranked by
+  those UMIs, most first, with ties broken by `gene_id` in C order, so ranks are distinct. The
+  profile's commonest genes are the first N of them (N is 20, the module constant
+  `ambient_commonest_genes`).
+
+| File | Rows | Columns |
+|------|------|---------|
+| `droplets.preprocessing.tsv.gz` | droplet candidates | `n_umi_ambient_commonest_genes`, `share_umi_ambient_commonest_genes`, `is_in_ambient_rank_window`, `ambient_commonest_genes_status` |
+| `genes.preprocessing.ambient_rank_window.tsv.gz` | one per Gene Expression gene of the raw matrix, with zeros for the genes that have no UMI in the window, keyed `capture_id` and `gene_id`; no row when the profile is not assessed | `ambient_rank_window_gene_name`, `n_ambient_rank_window_umi_on_gene`, `share_ambient_rank_window_umi_on_gene`, `ambient_rank_window_rank_of_gene`, `is_ambient_rank_window_commonest_gene` |
+| `captures.preprocessing.ambient_rank_window.tsv` | one, keyed `capture_id` | the window's bounds and how they were chosen, its barcodes and UMIs, the UMIs and ties at each bound, the profile's mitochondrial share, its commonest genes and how many of them are mitochondrial (the droplet table's mitochondrial gene set) |
+
+The two sibling tables are in `summary/qc/<capture>/`. A gene with no UMI in the window has no row in
+the gene table.
+
+`share_umi_ambient_commonest_genes` is not `share_umi_top_genes`. It counts the same N genes, the
+profile's, for every barcode of the capture, where `share_umi_top_genes` counts each barcode's own
+most abundant genes. A barcode drawn from the ambient RNA has about the profile's own share on its
+commonest genes (`share_ambient_rank_window_umi_commonest_genes` in the capture's row). A barcode
+well above that sits on the profile's commonest genes, such as a barcode rich in mitochondrial RNA
+when mitochondrial genes are among them. In the captures measured the share followed the
+mitochondrial share (Spearman correlation 0.83 to 0.90), and it is noisy below a few hundred UMIs.
+Cell Ranger's second cell-calling step, like `emptyDrops`, rejects a barcode only when its counts
+are less likely under the ambient profile than random draws from it, so such a barcode can be kept
+as ambient. The table sets no cutoff.
+
+When the raw matrix has fewer barcodes than the window's first rank, the profile is empty with
+`ambient_rank_window_profile_status` (and the droplet table's `ambient_commonest_genes_status`)
+`precondition_not_met`. When the window's barcodes hold no Gene Expression UMI, the status is
+`no_coverage`. In both cases the gene table has no row and the commonest-gene counts and shares are
+empty; the window's barcode and UMI counts are still written (0 for an empty window). A raw matrix
+that ends inside the window gives a window that stops at its last barcode.
+
+What the profile cannot tell:
+
+- the barcodes of the window hold ambient RNA mixed with debris, fragments of cells and, in a library
+  that shares its sequencing lane with others, copies of their molecules;
+- it is one profile per capture, so it cannot tell apart ambient RNA of different origins within a
+  capture;
+- it is a stated window, so where a capture's cells reach into those ranks, as can happen in an
+  overloaded capture, the window holds them.
+
+The run record lists the window setting and the number of commonest genes under `parameters`
+(`ambient_rank_window`, `ambient_commonest_genes`).
+
 ### References
 
 A table that follows a published tool says so in its section. Each line below names the tool and
@@ -798,6 +866,11 @@ says whether the module runs it, re-implements it with a check against it, or fo
 - cellXY `classifySex` (documentation and source; no paper): the predemux sex typing takes it as its
   design reference and computes its own call from XIST and the chrY genes. The droplet table's
   sex-marker counts follow it loosely and call no sex.
+- DropletUtils `emptyDrops` (Lun and colleagues 2019, doi:10.1186/s13059-019-1662-y): the ambient
+  profile follows its idea of a profile of ambient barcodes loosely, over Cell Ranger's rank window
+  in place of its barcodes of 100 UMIs or fewer.
+- SoupX (Young and Behjati 2020, doi:10.1093/gigascience/giaa151): followed loosely, for a soup
+  profile of a capture's ambient RNA; it is not run, and its soup of 1 to 99 UMIs is not used.
 
 ## Tests
 

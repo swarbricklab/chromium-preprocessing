@@ -72,6 +72,11 @@ QC_DEFAULTS = {
         "mitochondrial-contigs": ["chrM", "MT"],
         "rdna-contigs": ["GL000220.1", "KI270733.1"],
     },
+    "ambient": {
+        # auto: the ranks Cell Ranger 9.0.1 takes as ambient for the capture's chemistry, which
+        # differ by chemistry; or {"first-rank": ..., "last-rank": ...}.
+        "rank-window": "auto",
+    },
     "index-hopping": {
         "enabled": True,
         "libraries": "single-index",
@@ -86,6 +91,8 @@ QC_CONSTANTS = {
     "bam_head_records": 200000,
     # The share of a barcode's UMIs in its N most abundant genes (share_umi_top_genes).
     "top_genes": 50,
+    # The ambient profile's N commonest genes (share_umi_ambient_commonest_genes).
+    "ambient_commonest_genes": 20,
 }
 
 
@@ -155,6 +162,25 @@ def qc_sex_markers():
     if markers["x_marker"] in markers["chry_markers"]:
         raise WorkflowError("params.predemux.sex: xist-gene is also listed in chrY-markers")
     return markers
+
+
+def qc_ambient_settings():
+    """
+    The ambient profile's settings: the number of its commonest genes (the module constant
+    ambient_commonest_genes) and its rank window (params.qc.ambient.rank-window: None for auto, the
+    bounds Cell Ranger uses for the capture's chemistry, or first-rank and last-rank), checked.
+    """
+    commonest = int(QC_CONSTANTS["ambient_commonest_genes"])
+    window = QC_SETTINGS["ambient"]["rank-window"]
+    if window == "auto":
+        window = None
+    else:
+        window = {"first_rank": int(window["first-rank"]), "last_rank": int(window["last-rank"])}
+        if not 1 <= window["first_rank"] <= window["last_rank"]:
+            raise WorkflowError(
+                "params.qc.ambient.rank-window: first-rank must be at least 1 and at most last-rank"
+            )
+    return {"ambient_commonest_genes": commonest, "ambient_rank_window": window}
 
 
 def qc_dir(cohort=False):
@@ -280,6 +306,10 @@ QC_TABLES = [
         domain="droplet_candidates_sex_markers_nonzero",
         absent_row_means="zero",
     ),
+    # One row per Gene Expression gene (every gene, with zeros, when the profile is assessed), and
+    # one row per capture.
+    QcTable("genes.preprocessing.ambient_rank_window.tsv.gz", rule="qc_droplets", domain="gene_expression_genes_of_assessed_profiles", absent_row_means="outside_domain", capture_status="captures.preprocessing.ambient_rank_window.ambient_rank_window_profile_status"),
+    QcTable("captures.preprocessing.ambient_rank_window.tsv", rule="qc_droplets", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.ambient_rank_window.ambient_rank_window_profile_status"),
 ]
 
 
@@ -536,6 +566,12 @@ QC_GENE_SETS = qc_gene_sets()
 QC_SEX_MARKERS = qc_sex_markers()
 QC_RUN_PARAMETERS["reference_gene_sets"] = dict(QC_GENE_SETS)
 QC_RUN_PARAMETERS["sex_markers"] = dict(QC_SEX_MARKERS)
+QC_AMBIENT = qc_ambient_settings()
+QC_RUN_PARAMETERS["ambient_rank_window"] = (
+    {"source": "chemistry"}
+    if QC_AMBIENT["ambient_rank_window"] is None
+    else dict(QC_AMBIENT["ambient_rank_window"], source="config")
+)
 
 
 rule qc_droplets:
@@ -546,7 +582,10 @@ rule qc_droplets:
     non-transcriptomic molecules, the UMI rank and the memberships. Gene Expression UMIs are
     counted from the molecule file and from the raw matrix, and the rule stops if they differ.
     It also gives the UMIs and shares on four gene sets, the share in the barcode's most abundant
-    genes and the sex typing's marker counts, with each marker gene's count in a sibling table.
+    genes and the sex typing's marker counts, with each marker gene's count in a sibling table. A
+    descriptive ambient profile over a stated window of UMI ranks gives each barcode's share on the
+    profile's commonest genes, and two sibling tables with each gene's rank in the profile and the
+    capture's window and profile values.
     """
     input:
         molecule_info = qc_input("molecule_info"),
@@ -555,14 +594,18 @@ rule qc_droplets:
         predemux_barcodes = qc_input("predemux_barcodes")
     output:
         table = qc_table("droplets.preprocessing").path,
-        sex_markers = qc_table("droplets.preprocessing.sex_markers").path
+        sex_markers = qc_table("droplets.preprocessing.sex_markers").path,
+        ambient_genes = qc_table("genes.preprocessing.ambient_rank_window").path,
+        ambient_capture = qc_table("captures.preprocessing.ambient_rank_window").path
     log:
         log_dir/"qc/qc_droplets/{capture}.log"
     params:
         umi_floor = QC_UMI_FLOOR,
         gene_sets = QC_GENE_SETS,
         top_genes = QC_CONSTANTS["top_genes"],
-        sex_markers = QC_SEX_MARKERS
+        sex_markers = QC_SEX_MARKERS,
+        ambient_commonest_genes = QC_AMBIENT["ambient_commonest_genes"],
+        ambient_rank_window = QC_AMBIENT["ambient_rank_window"]
     conda:
         "../envs/qc.yaml"
     script:

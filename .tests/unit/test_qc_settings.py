@@ -42,6 +42,9 @@ except ImportError:
 REFUSED = [
     {"no-such-setting": 1},
     {"index-hopping": "off"},
+    {"soup-rank-window": {"first-rank": 45001, "last-rank": 90000}},
+    {"ambient-rank-window": {"first-rank": 45001, "last-rank": 90000}},
+    {"ambient": {"rank-window": None}},
 ]
 
 
