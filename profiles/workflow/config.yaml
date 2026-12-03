@@ -116,6 +116,10 @@ set-resources:
         threads: "1"
         mem: "4GB"
         runtime: "30m"
+    predemux_sex_calls:
+        threads: "1"
+        mem: "16GB"  # reads the whole predemux matrix; the global 4,000 MB ran out at about 29,000 barcodes (#186)
+        runtime: "1h"
     copy_original_features:
         threads: "1"
         mem: "500MB"
