@@ -63,6 +63,7 @@ jobs:
           python .tests/unit/test_qc_cell_calling.py
           python .tests/unit/test_qc_bam_pass.py
           python .tests/unit/test_qc_bam_run_split.py
+          python .tests/unit/test_qc_bam_short_cdna.py
           python .tests/unit/test_qc_settings.py
 
       # The workflow profile is YTE-templated and reads $WORKFLOW_ROOT; the

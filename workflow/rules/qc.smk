@@ -103,6 +103,12 @@ QC_CONSTANTS = {
     "top_genes": 50,
     # The ambient profile's N commonest genes (share_umi_ambient_commonest_genes).
     "ambient_commonest_genes": 20,
+    # Short cDNA: a gene whose span in the GTF is longer than this many bases is a long gene; a
+    # junction within this many bases of a transcript's 5' end is at a start; deep cells are the cells
+    # with at least this quantile of the cells' Gene Expression reads (0.5, the lower median).
+    "short_cdna_long_gene_bases": 20000,
+    "short_cdna_start_window": 10,
+    "short_cdna_deep_cell_quantile": 0.5,
 }
 
 
@@ -336,6 +342,8 @@ QC_TABLES = [
     QcTable("droplets.preprocessing.mismatches.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor", absent_row_means="outside_domain", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
     QcTable("flowcells.preprocessing.run_split.tsv", rule="qc_bam_pass", domain="read_group_flowcell_library_types", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
     QcTable("droplets.preprocessing.run_split.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor_by_gene_expression_flowcell", absent_row_means="outside_domain", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
+    QcTable("droplets.preprocessing.short_cdna.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor_of_three_prime_captures", absent_row_means="outside_domain", capture_status="captures.preprocessing.short_cdna.short_cdna_capture_status", enabled=QC_BAM_PASS),
+    QcTable("captures.preprocessing.short_cdna.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.short_cdna.short_cdna_capture_status", enabled=QC_BAM_PASS),
 ]
 
 
@@ -932,14 +940,33 @@ rule qc_cell_calling:
 # workflow/scripts/qc_bam_pass.py says how the pass is read and checked and how to add an accumulator.
 #
 # Accumulators, in the order they see each record: name -> settings, and optional extra inputs as
-# {input: a kept output's name in _qc_kept_outputs(), or a path}. The name is the module
+# {input: a kept output's name in _qc_kept_outputs(), or a path, in which {capture} stands for the
+# capture}. The name is the module
 # workflow/scripts/qc_bam_<name>.py. To add one, append its line here and an output per table on
 # rule qc_bam_pass.
 QC_BAM_PASS_READ_FLOOR = int(QC_SETTINGS["bam-pass"]["read-floor"])
 QC_MISMATCH_CONTIGS = list(QC_SETTINGS["reference"]["mismatch-contigs"])
+# short_cdna: the GTF of the reference folder (ancient(): a re-checkout or a file added to the
+# folder must not re-plan the pass), the capture table for the chemistry, and Cell Ranger's cells.
+QC_SHORT_CDNA_SETTINGS = {
+    "long_gene_bases": QC_CONSTANTS["short_cdna_long_gene_bases"],
+    "start_window": QC_CONSTANTS["short_cdna_start_window"],
+    "deep_cell_quantile": QC_CONSTANTS["short_cdna_deep_cell_quantile"],
+    "ribosomal_protein_pattern": qc_gene_sets()["ribosomal-protein"],
+}
 QC_BAM_PASS_ACCUMULATORS = {
     "mismatches": {"settings": {"contigs": QC_MISMATCH_CONTIGS}},
     "run_split": {},
+    "short_cdna": {
+        "settings": QC_SHORT_CDNA_SETTINGS,
+        "inputs": {
+            "reference": ancient(config["ref"]["gene-expression"]),
+            # ancient(): the chemistry of a finished run does not change, and without it any re-run
+            # of qc_captures would re-plan the pass, the costliest diagnostics job, for every capture.
+            "captures": ancient(qc_table("captures.preprocessing").path),
+            "cell_barcodes": "cell_barcodes",
+        },
+    },
 }
 QC_RUN_PARAMETERS["bam_pass_enabled"] = QC_BAM_PASS
 QC_RUN_PARAMETERS["bam_pass_read_floor"] = QC_BAM_PASS_READ_FLOOR
@@ -950,8 +977,11 @@ QC_RUN_PARAMETERS["bam_pass_accumulators"] = {
 
 def _qc_bam_pass_inputs(wildcards):
     """
-    The capture's BAMs and indexes ([] with create-bam: false), and each accumulator's extra inputs,
-    named <accumulator>__<input>.
+    The capture's BAMs and indexes, and each accumulator's extra inputs, named
+    <accumulator>__<input>. A path input with {capture} in it (another diagnostics table of the
+    capture) is given for this capture, and stays ancient() when it was flagged so. With
+    create-bam: false there is no BAM and no extra input is declared: nothing would read one, and
+    the pass must not wait on another rule or need the reference to say bam_not_produced.
     """
     kept = _qc_kept_outputs()
     inputs = {"bams": qc_input("bams")(wildcards)}
@@ -959,11 +989,21 @@ def _qc_bam_pass_inputs(wildcards):
         # The raw matrix's barcode list, which the pass checks each BAM's CB tags against. ancient(),
         # as every input of the pass but the BAMs: a new time stamp alone must not re-run it.
         inputs["raw_barcodes"] = ancient(qc_input("raw_barcodes")(wildcards))
+    if not inputs["bams"]:
+        return inputs
     for name, spec in QC_BAM_PASS_ACCUMULATORS.items():
         for key, source in spec.get("inputs", {}).items():
-            inputs["{}__{}".format(name, key)] = (
-                qc_input(source)(wildcards) if source in kept else source
-            )
+            is_ancient = "ancient" in getattr(source, "flags", {})
+            text = str(source)
+            if text in kept:
+                path = qc_input(text)(wildcards)
+            elif "{capture}" in text:
+                path = text.replace("{capture}", wildcards.capture)
+                if is_ancient:
+                    path = ancient(path)
+            else:
+                path = source
+            inputs["{}__{}".format(name, key)] = path
     return inputs
 
 
@@ -972,10 +1012,11 @@ rule qc_bam_pass:
     One pass over every record of the capture's BAMs (the assigned and the unassigned BAM of a multi
     capture), in one process per contig and one for the unmapped reads without a position. Writes a
     capture row of records and reads read, and each accumulator's tables: mismatches, aligned and
-    soft-clipped bases per barcode, and reads per flow cell for the capture and, when it was
-    sequenced on two flow cells or more, per barcode. Stops, and writes nothing, when a chunk reads another number of
-    records than the BAM index counts or a process dies. With create-bam: false no BAM is declared
-    and the capture row says bam_not_produced.
+    soft-clipped bases per barcode; reads per flow cell for the capture and, when it was sequenced
+    on two flow cells or more, per barcode; and reads that start with the template-switch oligo per
+    barcode, with a preparation index per capture (3' libraries). Stops, and writes nothing, when a
+    chunk reads another number of records than the BAM index counts or a process dies. With
+    create-bam: false no BAM is declared and the capture row says bam_not_produced.
     It also stops, before any chunk is read, when more than 1 per cent of the first 100,000 records
     with a CB tag of a BAM carry a barcode outside the raw matrix's barcode list, as a BAM of another
     capture would.
@@ -986,7 +1027,9 @@ rule qc_bam_pass:
         capture = qc_table("captures.preprocessing.bam_pass").path,
         mismatches = qc_table("droplets.preprocessing.mismatches").path,
         run_split_flowcells = qc_table("flowcells.preprocessing.run_split").path,
-        run_split_droplets = qc_table("droplets.preprocessing.run_split").path
+        run_split_droplets = qc_table("droplets.preprocessing.run_split").path,
+        short_cdna_droplets = qc_table("droplets.preprocessing.short_cdna").path,
+        short_cdna_captures = qc_table("captures.preprocessing.short_cdna").path
     log:
         log_dir/"qc/qc_bam_pass/{capture}.log"
     # Processes at once. Keep equal to this rule's threads in profiles/workflow/config.yaml, which
