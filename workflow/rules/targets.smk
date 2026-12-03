@@ -124,8 +124,7 @@ def hto_ocm_targets():
         list(itertools.chain(
             list(rules.restructure_multiplexing_analysis.output),
             list(rules.restructure_raw_counts.output),
-            list(rules.restructure_raw_h5.output),
-            list(rules.restructure_raw_loupe.output)
+            list(rules.restructure_raw_h5.output)
         )),
         capture=captures.index
     )
@@ -133,9 +132,7 @@ def hto_ocm_targets():
         list(itertools.chain(
             list(rules.restructure_summary.output),
             list(rules.restructure_sample_counts.output),
-            list(rules.restructure_h5.output),
-            list(rules.restructure_loupe.output),
-            list(rules.restructure_analysis.output)
+            list(rules.restructure_h5.output)
         )),
         zip, capture=captures['capture'], sample=captures['sample']
     )
@@ -154,10 +151,17 @@ def hto_ocm_targets():
              )
         )
 
+    # Cell Ranger builds the Loupe files from its secondary analysis, so without one it writes neither
     if not config['params']['gene-expression']['no-secondary']:
+        multi_targets.extend(
+            expand(list(rules.restructure_raw_loupe.output), capture=captures.index)
+        )
         sample_targets.extend(
             expand(
-                list(rules.restructure_analysis.output.dir),
+                list(itertools.chain(
+                    list(rules.restructure_loupe.output),
+                    list(rules.restructure_analysis.output.dir)
+                )),
                 zip, capture=captures['capture'], sample=captures['sample']
             )
         )
