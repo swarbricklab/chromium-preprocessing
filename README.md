@@ -959,8 +959,8 @@ columns, built by `qc_cohort_copy`. A table opts in by the unit at the start of 
 listed in `QC_COHORT_COPY_UNITS` in `qc.smk`. The per-barcode and per-gene tables (`droplets.*`,
 `genes.*`) have no copy. The cohort run record (`summary/qc/run.json`) lists each copy with its rows
 and digest.
-The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells`, `read_classes`
-and `barcode_populations`.
+The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells`, `read_classes`,
+`barcode_populations` and `lanes`.
 
 | To read, for every capture of the run | Open |
 |---------------------------------------|------|
@@ -979,6 +979,8 @@ and `barcode_populations`.
 | Reads per barcode population (Cell Ranger's cells, uncalled barcodes by the ambient UMI window, reads without a barcode, the ambient rank window) | `summary/barcode_populations.preprocessing.tsv` |
 | Reads per read class and barcode population | `summary/read_classes.preprocessing.populations.tsv` |
 | Short cDNA per barcode population | `summary/barcode_populations.preprocessing.short_cdna.tsv` |
+| Reads per flow-cell lane (from the read names) and library type | `summary/lanes.preprocessing.tsv` |
+| Lanes per capture, and reads whose read group names another lane | `summary/captures.preprocessing.lanes.tsv` |
 | The FASTQ set per capture: files by format and the read counts | `summary/captures.preprocessing.fastq.tsv` |
 | Satellite barcodes and their molecules per UMI bin | `summary/umi_bins.preprocessing.satellites.tsv` |
 | Reads of satellite edits per capture, for the cells and the decoys | `summary/captures.preprocessing.satellite_edits.tsv` |
@@ -1355,6 +1357,34 @@ no record and no `.h5` file. It writes three tables, each also stacked in its co
 A population sums every barcode with a read, under the pass's read floor too. So the
 `cellranger_cells` row equals the sum of the per-barcode table's rows over Cell Ranger's cells where
 every cell is at or above the floor, and is larger where some are below it.
+
+#### Reads per lane
+
+The accumulator `lanes` counts each read under the flow cell and lane of its own name, which Cell
+Ranger keeps from the FASTQ file: Illumina names a read `<instrument>:<run>:<flow cell>:<lane>:<tile>:<x>:<y>`.
+The read group is not used for the lane. Cell Ranger names a read group's flow cell and lane from the
+first read of its FASTQ file, so a file that holds the reads of several lanes has one read group and
+several lanes. The library type is the read group's. Three tables:
+
+- `summary/qc/<capture>/lanes.preprocessing.tsv`, also stacked in `summary/lanes.preprocessing.tsv`:
+  one row per flow cell, lane and library type, with the reads; for Gene Expression the reads with a
+  `CB`, the reads confidently mapped to a feature (mapped, `xf` bit 1), those of them with a `CB` and
+  their share of the capture's; and on every row the reads whose read group names another flow cell
+  or lane.
+- `summary/qc/<capture>/captures.preprocessing.lanes.tsv`, also in the cohort copy: `lane_split_status`,
+  the Gene Expression flow-cell lanes and flow cells the names give, the Gene Expression reads whose
+  name gives no lane, and those whose read group names another lane.
+- `summary/qc/<capture>/droplets.preprocessing.lanes.tsv.gz`: when the Gene Expression reads' names
+  give two flow-cell lanes or more (`lane_split_status` `assessed`), one row per barcode of the pass's
+  floor, with its confidently mapped reads, the lanes that hold at least one, the leading lane (the
+  most reads; on a tie the lowest flow cell, then the lowest lane) and its reads there. A capture on
+  one lane has a header only (`precondition_not_met`).
+
+Read a barcode against the lane shares at its depth. In a capture on eight lanes of equal share, a
+barcode of 40 reads all on one lane shows 40 of 40 on its leading lane against that lane's share of
+0.125, where a cell of the capture spreads its 40 reads over the eight. The table keeps each barcode's
+leading lane only, not its count on every lane. The run split (above) takes the flow cell of the read
+group and splits a barcode's reads between flow cells only.
 
 ### FASTQ set
 
