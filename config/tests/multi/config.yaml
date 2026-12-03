@@ -51,5 +51,5 @@ params:
     # Values cannot be empty
     min-gene-count: 300 # Integer value
     min-umi-count: 500 # Integer value
-    max-mito: -1 # Integer percentage (0 - 100 inclusive))
+    max-mito: -1 # Percentage, whole or fractional (0 - 100 inclusive)
     mito-pattern: "^MT-" # String value (for mice: "^mt-")

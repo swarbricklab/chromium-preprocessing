@@ -88,6 +88,13 @@ if config['params']['extras']['aggr']:
 
 # Optionally run the 'pre-demux' filtering workflow
 if config['params']['extras']['predemux']:
+    if config['params']['extras'].get('hto') or config['params']['extras'].get('ocm'):
+        # The predemux rules read the capture-level outputs of a count or an ordinary multi run,
+        # which an HTO or OCM run does not write (its outputs are per sample).
+        raise RuntimeError(
+            "params.extras.predemux is not supported with params.extras.hto or params.extras.ocm: "
+            "set predemux to false for an HTO or OCM run."
+        )
     print("Running pre-demux cell filtering")
     include: 'workflow/rules/predemux.smk'
     targets.extend(predemux_targets())

@@ -110,6 +110,11 @@ write_10x <- function(mat, path, staging_dir = NA_character_) {
         version    = "3",
         overwrite  = FALSE
     )
+    if (ncol(mat) == 0) {
+        # For no barcode write10xCounts writes one empty line, which a reader counts as one
+        # barcode against a matrix of no column. Write a file of no line instead.
+        close(gzfile(file.path(staging, "barcodes.tsv.gz"), "w"))
+    }
     dir.create(path, recursive = TRUE, showWarnings = FALSE)
     for (kept in c("barcodes.tsv.gz", "matrix.mtx.gz")) {
         if (!file.rename(file.path(staging, kept), file.path(path, kept))) {
@@ -261,9 +266,12 @@ tryCatch({
         stats_df$proportion_discarded_after_min_umi_filter <- if (cells_count_before_current_filter > 0) stats_df$cells_discarded_by_min_umi_filter / cells_count_before_current_filter else 0.0
         message(sprintf("  Cells remaining after min UMI filter stage: %d. Discarded at this step: %d.", cells_remaining_after_current_filter, stats_df$cells_discarded_by_min_umi_filter))
 
-        # Subset the object
-        seurat_filtered <- seurat_object[, cells_to_keep_logical]
-        final_cell_count <- ncol(seurat_filtered)
+        # The kept cells are counted and cut from the counts matrix, not from the Seurat object:
+        # subsetting the object to no cell stops with "No cells found", and to one cell loses a
+        # dimension on the way to the writer. pdmx_convert_seurat.R ensures the input RDS carries
+        # a single-layer counts assay (in multi mode, only the Gene Expression matrix is
+        # loaded), so the plain layer = "counts" lookup is valid for both count and multi modes.
+        final_cell_count <- sum(cells_to_keep_logical)
         stats_df$total_final_cells_after_filters <- final_cell_count
         
         cells_discarded_total <- initial_cell_count - final_cell_count
@@ -286,22 +294,9 @@ tryCatch({
         message("Writing filtered data to Cell Ranger v3 format...")
         if (final_cell_count == 0) {
             message("No cells remaining after filtering. Writing empty output.")
-            if (nrow(seurat_filtered) == 0) { 
-                empty_counts <- Matrix::Matrix(0, nrow = 1, ncol = 0, sparse = TRUE)
-                rownames(empty_counts) <- c("DUMMY_GENE")
-            } else {
-                empty_counts <- GetAssayData(seurat_filtered, layer = "counts")[, 0, drop=FALSE]
-            }
-            write_10x(mat = empty_counts, path = output_dir, staging_dir = staging_dir)
-        } else {
-            # Extract counts for writing.
-            # pdmx_convert_seurat.R ensures the input RDS carries a
-            # single-layer counts assay (in multi mode, only the Gene
-            # Expression matrix is loaded), so the plain layer = "counts"
-            # lookup is valid for both count and multi modes.
-            counts_to_write <- GetAssayData(seurat_filtered, layer = "counts")
-            write_10x(mat = counts_to_write, path = output_dir, staging_dir = staging_dir)
         }
+        counts_to_write <- GetAssayData(seurat_object, layer = "counts")[, cells_to_keep_logical, drop = FALSE]
+        write_10x(mat = counts_to_write, path = output_dir, staging_dir = staging_dir)
         message("Filtered Cell Ranger files successfully written.")
     } # End else block for initial_cell_count > 0
 
