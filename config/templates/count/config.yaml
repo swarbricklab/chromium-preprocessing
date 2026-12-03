@@ -110,6 +110,7 @@ params:
   #   index-hopping:
   #     enabled: true           # join each capture's molecules with its lane mates' (index hopping)
   #     libraries: single-index # single-index or all: which captures are joined
+  #     min-frac: 0.8           # swappedDrops' min.frac at which its removal is counted (above 0.5, at most 1)
   #   cell-calling:
   #     enabled: false          # replay Cell Ranger's cell calling to record why each barcode was called;
   #                             # values for Cell Ranger 9.0.1 Gene Expression count runs only, a status otherwise

@@ -87,6 +87,9 @@ QC_DEFAULTS = {
     "index-hopping": {
         "enabled": True,
         "libraries": "single-index",
+        # swappedDrops' min.frac: the share of a molecule's summed reads its leading library needs
+        # to keep it. Above 0.5, so that a tie is always removed.
+        "min-frac": 0.8,
     },
     "cell-calling": {
         "enabled": False,
@@ -772,6 +775,8 @@ rule qc_lane_mates:
 QC_INDEX_HOPPING = QC_SETTINGS["index-hopping"]
 QC_RUN_PARAMETERS["index_hopping_enabled"] = bool(QC_INDEX_HOPPING["enabled"])
 QC_RUN_PARAMETERS["index_hopping_libraries"] = str(QC_INDEX_HOPPING["libraries"])
+QC_INDEX_HOPPING_MIN_FRAC = float(QC_INDEX_HOPPING["min-frac"])
+QC_RUN_PARAMETERS["index_hopping_min_frac"] = QC_INDEX_HOPPING_MIN_FRAC
 # The setting as the capture table records it (index_hopping_setting): off when the join is not
 # enabled, otherwise the libraries joined.
 QC_INDEX_HOPPING_SETTING = (
@@ -805,7 +810,8 @@ rule qc_index_hopping:
     follows params.qc.index-hopping and the index type the web summary records. The mates are
     the captures the lane-mate table puts on one of the capture's Gene Expression flow-cell lanes,
     read when the job runs; every capture's molecule file is declared, so adding a capture to the
-    run re-runs this rule for every capture.
+    run re-runs this rule for every capture. With the reads each library gave, it counts what
+    DropletUtils' swappedDrops removes from the capture at params.qc.index-hopping.min-frac.
     """
     input:
         unpack(_qc_index_hopping_inputs)
@@ -820,7 +826,8 @@ rule qc_index_hopping:
         mode = mode,
         create_bam = QC_CREATE_BAM,
         umi_floor = QC_UMI_FLOOR,
-        run_captures = list(captures.index)
+        run_captures = list(captures.index),
+        min_frac = QC_INDEX_HOPPING_MIN_FRAC
     conda:
         "../envs/qc.yaml"
     script:
