@@ -66,6 +66,11 @@
         "logs": {
           "type": "string",
           "description": "Directory where logs will be stored."
+        },
+        "qc": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional root of the diagnostics tables (params.extras.qc): per-capture tables and run records in <qc>/<capture>/, cohort tables and the cohort run record in <qc>/. Unset, they are written under <results>/summary/ (per capture in summary/qc/<capture>/). Give each run its own root: the cohort tables and the cohort run record have fixed names, so two runs with one root would overwrite each other's."
         }
       },
       "required": [
@@ -99,7 +104,7 @@
             },
             "qc": {
               "type": "boolean",
-              "description": "If true, the diagnostics tables are written under summary/qc/ (not for HTO or OCM runs)."
+              "description": "If true, the diagnostics tables are written under summary/qc/, or under outs.qc when it is set (not for HTO or OCM runs)."
             }
           },
           "required": []

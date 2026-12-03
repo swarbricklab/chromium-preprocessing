@@ -410,7 +410,9 @@ the predemux list and the BAMs when the run makes them), so turning `qc` on for 
 the diagnostics jobs only: it plans no Cell Ranger, restructure or predemux job that the run would not
 plan without it. Existing outputs do not change.
 
-Per-capture tables go in `<results>/summary/qc/<capture>/` and cohort tables in `<results>/summary/`.
+Per-capture tables go in `<results>/summary/qc/<capture>/` and cohort tables in `<results>/summary/`,
+or under a root of their own when `outs.qc` is set ("A root of their own" below). The paths in this
+section are for the default.
 
 The tables' settings sit under `params.qc`, each with a default: the config templates list every
 setting with its default, and a block or key left out keeps it. A key the module does not know,
@@ -912,6 +914,8 @@ columns, built by `qc_cohort_copy`. A table opts in by the unit at the start of 
 listed in `QC_COHORT_COPY_UNITS` in `qc.smk`. The per-barcode and per-gene tables (`droplets.*`,
 `genes.*`) have no copy. The cohort run record (`summary/qc/run.json`) lists each copy with its rows
 and digest.
+The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells` and
+`read_classes`.
 
 | To read, for every capture of the run | Open |
 |---------------------------------------|------|
@@ -1394,6 +1398,28 @@ What the molecule file cannot show:
   not told apart from a satellite barcode, which the null bounds.
 - Every Gene Expression molecule of the capture is read in two passes over the molecule file.
   Memory follows the uncalled barcodes' molecules (about 60 bytes each at the peak), not the file.
+
+### A root of their own (`outs.qc`)
+
+By default the diagnostics tables share `<results>/summary/` with Cell Ranger's summaries, so a
+consumer repository that tracks that folder as an output of its Cell Ranger stage can only track them
+by recording that stage again. Setting `outs.qc` gives them a root of their own:
+
+| | Default | With `outs.qc: <root>` |
+|---|---|---|
+| Per-capture tables | `<results>/summary/qc/<capture>/` | `<root>/<capture>/` |
+| A capture's run record | `<results>/summary/qc/<capture>/run.json` | `<root>/<capture>/run.json` |
+| Cohort tables and cohort copies | `<results>/summary/` | `<root>/` |
+| The cohort run record | `<results>/summary/qc/run.json` | `<root>/run.json` |
+
+Nothing else moves: the rules read the same kept outputs, the logs stay under `outs.logs`, and the
+capture table's `raw_matrix_path` stays relative to `outs.results`. A capture named like a cohort file
+(`run.json`, or a cohort table's file name) would share a name with a cohort file in the root, so the
+workflow stops on such a name in the captures sheet. Give each run its own root: the cohort tables,
+the cohort copies and the cohort run record have fixed names, so a count run and a multi run with
+one root would overwrite each other's. A consumer that sets the key tracks the root as
+the output of a stage of its own, which runs the diagnostics rules as on any finished tree: explicit
+targets, `--rerun-triggers mtime` and `--allowed-rules`.
 
 ### References
 

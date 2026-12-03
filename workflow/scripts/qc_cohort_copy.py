@@ -1,8 +1,8 @@
 """Write the cohort copy of a small per-capture table: every capture's rows in one file.
 
 The copy has the file name and the columns of its parts (<results>/summary/qc/<capture>/<file>) and
-is written to <results>/summary/<file>, so the column dictionary has one entry for both and the
-table check reads both the same way. Each part is read as text, its header checked against the
+is written to <results>/summary/<file> (with outs.qc set, <root>/<capture>/<file> and <root>/<file>),
+so the column dictionary has one entry for both and the table check reads both the same way. Each part is read as text, its header checked against the
 dictionary, and its values turned back into their types; write_table() then sorts every row by the
 table's key (capture_id first) and writes the copy. A value is written in the format it was read in,
 so a copy's line equals the part's line it came from.

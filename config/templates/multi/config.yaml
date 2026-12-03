@@ -28,6 +28,9 @@ outs:
   results: "data/sc/cellranger"
   reports: "reports"
   logs: "logs/chromium-preprocessing"
+  # qc: "data/sc/qc"   # optional root of the diagnostics tables (params.extras.qc): <qc>/<capture>/
+  #                    # and <qc>/; omit to keep them under <results>/summary/
+  #                    # give each run (count, multi) its own root
 
 # -- Module versions --#
 # Software module versions (when using environment modules)
@@ -47,7 +50,7 @@ params:
     hto: false
     # Extra cell filtering of cellranger outputs prior to SNP demux
     predemux: false
-    # Diagnostics tables under <results>/summary/qc/ (count and multi; not HTO or OCM)
+    # Diagnostics tables under <results>/summary/qc/, or outs.qc (count and multi; not HTO or OCM)
     qc: false
   # Options for processing gene expression (RNA) libraries
   # Values listed below are defaults
