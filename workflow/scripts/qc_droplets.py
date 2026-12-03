@@ -46,6 +46,18 @@ genes (the module constant ambient_commonest_genes) with their share, whether th
 profile's status; two sibling tables hold each gene's UMIs and rank in the profile
 (genes.preprocessing.ambient_rank_window.tsv.gz) and the capture's window and profile values
 (captures.preprocessing.ambient_rank_window.tsv).
+
+Molecule counts. The molecule pass also counts each barcode's molecules on the mitochondrial gene set,
+mapping the set from the raw matrix's features to the molecule file's (molecule_feature_mask); for
+that it reads the file's feature_idx a second time, one step at a time. The rule stops when those
+counts differ from the raw matrix's. The droplet table gains the counts behind its two molecule shares
+and a non-transcriptomic share over the molecules outside the mitochondrial gene set. Two sibling
+tables come from the per-barcode sums already held, with no further read of a file: per bin of Gene
+Expression UMIs, over every raw-matrix barcode, the reads, molecules with one read, non-transcriptomic
+molecules and mitochondrial UMIs of all barcodes and of Cell Ranger's cells
+(umi_bins.preprocessing.molecules.tsv, the bins of qc_umi_bins.py); and one row naming the sex
+markers the reference holds (captures.preprocessing.sex_markers.tsv), so a marker absent from the
+reference is told apart from a marker with no UMI, neither of which has a row in the sex marker table.
 """
 
 import collections
@@ -84,9 +96,12 @@ GENE_SETS = {
 X_MARKER = "x_marker"
 CHRY_MARKER = "chry_marker"
 
-# Sums over the Gene Expression molecules of each barcode, aligned to a barcode list.
+# Sums over the Gene Expression molecules of each barcode, aligned to a barcode list. The last two
+# count the molecules on the mitochondrial gene set, and are None when molecule_pass is given no set.
 MoleculeSums = collections.namedtuple(
-    "MoleculeSums", "n_umi n_reads n_one_read n_non_transcriptomic"
+    "MoleculeSums",
+    "n_umi n_reads n_one_read n_non_transcriptomic n_mitochondrial n_non_transcriptomic_mitochondrial",
+    defaults=(None, None),
 )
 
 # The gene sets and sex markers resolved against one capture's features (load_capture):
@@ -118,7 +133,7 @@ def _examples(values, n=3):
     return ", ".join(str(v) for v in list(values)[:n])
 
 
-def molecule_pass(path):
+def molecule_pass(path, mitochondrial=None):
     """Sum the Gene Expression molecules of each barcode of a molecule file, in one pass.
 
     Returns (barcodes, MoleculeSums): the distinct barcodes that hold a molecule, with their GEM group
@@ -127,15 +142,25 @@ def molecule_pass(path):
     `umi_type` 0 (none of the molecule's reads confidently mapped to an annotated transcript). When
     the run did not count introns (counts_introns), every counted molecule is transcriptomic by
     construction, so n_non_transcriptomic is None rather than a count of 0.
+
+    mitochondrial: True per feature of the molecule file (every feature type, molecule_feature_mask)
+    on the mitochondrial gene set, or None. Given, the pass also counts each barcode's molecules on
+    the set and, of those, the ones marked umi_type 0 (None when the run did not count introns).
     """
     import h5py
 
     molecules = read_molecule_barcodes(path)
     n_barcodes = len(molecules.barcodes)
     n_umi = gex_umis_per_barcode(molecules)
-    sums = {name: np.zeros(n_barcodes, dtype=np.int64) for name in MoleculeSums._fields[1:]}
+    names = list(MoleculeSums._fields[1:4])
+    if mitochondrial is not None:
+        mitochondrial = np.asarray(mitochondrial, dtype=bool)
+        names += ["n_mitochondrial", "n_non_transcriptomic_mitochondrial"]
+    sums = {name: np.zeros(n_barcodes, dtype=np.int64) for name in names}
     if counts_introns(path) is False:
         sums["n_non_transcriptomic"] = None
+        if mitochondrial is not None:
+            sums["n_non_transcriptomic_mitochondrial"] = None
     with h5py.File(path, "r") as handle:
         if "umi_type" not in handle and sums["n_non_transcriptomic"] is not None:
             raise ValueError(
@@ -150,11 +175,20 @@ def molecule_pass(path):
             reads = count[part]
             weights = {"n_reads": np.where(is_gex, reads, 0), "n_one_read": is_gex & (reads == 1)}
             if sums["n_non_transcriptomic"] is not None:
-                weights["n_non_transcriptomic"] = is_gex & (umi_type[part] == 0)
+                non_transcriptomic = is_gex & (umi_type[part] == 0)
+                weights["n_non_transcriptomic"] = non_transcriptomic
             for name, weight in weights.items():
                 sums[name] += np.bincount(barcode, weights=weight, minlength=n_barcodes).astype(
                     np.int64
                 )
+            if mitochondrial is not None:
+                # Few molecules are on the set, so their barcodes are counted, not weighted.
+                on_set = is_gex & mitochondrial[handle["feature_idx"][part]]
+                sums["n_mitochondrial"] += np.bincount(barcode[on_set], minlength=n_barcodes)
+                if sums["n_non_transcriptomic_mitochondrial"] is not None:
+                    sums["n_non_transcriptomic_mitochondrial"] += np.bincount(
+                        barcode[on_set & non_transcriptomic], minlength=n_barcodes
+                    )
     return molecules.barcodes, MoleculeSums(n_umi=n_umi, **sums)
 
 
@@ -208,6 +242,45 @@ def check_umis_agree(raw_barcodes, matrix_umis, molecule_umis):
         raise ValueError(
             f"Gene Expression UMIs disagree between the raw matrix and the molecule file for "
             f"{int(differ.sum())} barcodes, such as {detail}"
+        )
+
+
+def molecule_feature_mask(path, features, mask):
+    """A gene set's mask over a molecule file's features, every feature type included, from its mask
+    over the raw matrix's Gene Expression features (features: gene_id and gene_name, in file order).
+    The two files list the same features: the molecule file's Gene Expression features, in file
+    order, must be the raw matrix's (compared by gene_id where the file records ids, else by number),
+    and the rule stops otherwise."""
+    import h5py
+
+    with h5py.File(path, "r") as handle:
+        group = handle["features"]
+        feature_type = np.char.decode(group["feature_type"][:], "utf-8")
+        ids = np.char.decode(group["id"][:], "utf-8") if "id" in group else None
+    gex = np.flatnonzero(feature_type == GENE_EXPRESSION)
+    gene_ids = features["gene_id"].to_numpy()
+    if len(gex) != len(gene_ids) or (ids is not None and not np.array_equal(ids[gex], gene_ids)):
+        raise ValueError(
+            f"{path}: its {len(gex)} Gene Expression features are not the raw matrix's "
+            f"{len(gene_ids)}, in the same order"
+        )
+    full = np.zeros(len(feature_type), dtype=bool)
+    full[gex] = np.asarray(mask, dtype=bool)
+    return full
+
+
+def check_mitochondrial_agree(raw_barcodes, matrix_umis, molecule_umis):
+    """Stop unless UMIs on the mitochondrial gene set per barcode are equal in the raw matrix and the
+    molecule file, which checks that the two files' features were matched."""
+    differ = matrix_umis != molecule_umis
+    if differ.any():
+        which = np.flatnonzero(differ)[:3]
+        detail = ", ".join(
+            f"{raw_barcodes[i]} (matrix {matrix_umis[i]}, molecules {molecule_umis[i]})" for i in which
+        )
+        raise ValueError(
+            f"UMIs on the mitochondrial gene set disagree between the raw matrix and the molecule "
+            f"file for {int(differ.sum())} barcodes, such as {detail}"
         )
 
 
@@ -292,13 +365,16 @@ def load_capture(
     umi_floor = int(umi_floor)
     if umi_floor < 1:
         raise ValueError(f"the UMI floor must be at least 1, got {umi_floor}")
-    gene_set_masks = markers = None
+    gene_set_masks = markers = mitochondrial = None
     if settings is not None:
         settings = check_settings(settings)
         features = read_gex_features(raw_matrix)
         gene_set_masks = resolve_gene_sets(features, settings["gene_sets"])
         markers = sex_marker_features(features, settings["sex_markers"])
-    molecule_barcodes, sums = molecule_pass(molecule_info)
+        mitochondrial = molecule_feature_mask(
+            molecule_info, features, gene_set_masks["mitochondrial"]
+        )
+    molecule_barcodes, sums = molecule_pass(molecule_info, mitochondrial)
     matrix = read_gex_matrix(raw_matrix)
     if settings is not None and not matrix.features["gene_id"].equals(features["gene_id"]):
         raise ValueError(f"{raw_matrix}: the feature list changed between two reads")
@@ -309,6 +385,12 @@ def load_capture(
     molecule_sums = align_molecule_sums(molecule_barcodes, sums, raw_index)
     gex_umis = gex_umis_per_barcode(matrix)
     check_umis_agree(barcodes, gex_umis, molecule_sums.n_umi)
+    if settings is not None:
+        check_mitochondrial_agree(
+            barcodes,
+            umis_on_features(matrix, [gene_set_masks["mitochondrial"]])[:, 0],
+            molecule_sums.n_mitochondrial,
+        )
     is_cell = membership(raw_index, read_barcode_list(cell_barcodes), "Cell Ranger cells")
     is_predemux = None
     if predemux_barcodes is not None:
@@ -612,6 +694,40 @@ def add_ambient_columns(capture):
     )
 
 
+def _empty_counts(n):
+    return pd.array([None] * n, dtype="Int64")
+
+
+def add_molecule_count_columns(capture):
+    """The counts behind the two molecule shares (share_molecules_one_read is n_molecules_one_read
+    over n_umi, share_molecules_non_transcriptomic is n_molecules_non_transcriptomic over n_umi), and
+    the non-transcriptomic share of the molecules outside the mitochondrial gene set, with its
+    numerator and denominator. The non-transcriptomic counts are empty when the run did not count
+    introns, as the share is."""
+    _selection(capture)
+    rows = capture.rows
+    sums = capture.molecule_sums
+    if sums.n_mitochondrial is None:
+        raise ValueError("the molecule counts need the mitochondrial gene set (load_capture(settings=))")
+    off_set = (sums.n_umi - sums.n_mitochondrial)[rows]
+    if sums.n_non_transcriptomic is None:
+        non_transcriptomic = off_set_non_transcriptomic = _empty_counts(len(rows))
+        share = np.full(len(rows), np.nan)
+    else:
+        non_transcriptomic = sums.n_non_transcriptomic[rows]
+        off_set_non_transcriptomic = (
+            sums.n_non_transcriptomic - sums.n_non_transcriptomic_mitochondrial
+        )[rows]
+        share = _share(off_set_non_transcriptomic, off_set)
+    return {
+        "n_molecules_one_read": sums.n_one_read[rows],
+        "n_molecules_non_transcriptomic": non_transcriptomic,
+        "n_molecules_off_mitochondrial": off_set,
+        "n_molecules_non_transcriptomic_off_mitochondrial": off_set_non_transcriptomic,
+        "share_molecules_non_transcriptomic_off_mitochondrial": share,
+    }
+
+
 # A new group of columns appends its add_<group>_columns function here.
 COLUMN_GROUPS = [
     add_key_columns,
@@ -623,6 +739,7 @@ COLUMN_GROUPS = [
     add_top_genes_columns,
     add_sex_marker_columns,
     add_ambient_columns,
+    add_molecule_count_columns,
 ]
 
 
@@ -697,6 +814,67 @@ def build_ambient_capture_table(capture, dictionary=None):
     return _in_dictionary_order(table, qc_ambient.CAPTURE_TABLE, dictionary)
 
 
+MOLECULE_BIN_TABLE = "umi_bins.preprocessing.molecules"
+SEX_MARKER_CAPTURE_TABLE = "captures.preprocessing.sex_markers"
+
+
+def _bin_sums(which, n_bins, values):
+    """values (int64, one per barcode) summed per bin; exact, since bincount adds int64 weights as
+    floats and every sum is checked against the integer total."""
+    sums = np.rint(np.bincount(which, weights=values, minlength=n_bins)).astype(np.int64)
+    if int(sums.sum()) != int(np.asarray(values, dtype=np.int64).sum()):
+        raise AssertionError("the bins' sums do not add up to the capture's total")
+    return sums
+
+
+def build_molecule_bin_table(capture, dictionary=None):
+    """Reads, molecules with one read, non-transcriptomic molecules and UMIs on the mitochondrial gene
+    set per bin of Gene Expression UMIs, over every barcode of the raw matrix (the bins of
+    umi_bins.preprocessing, qc_umi_bins.bin_lower_edges), each for all the bin's barcodes and for its
+    Cell Ranger cells. The non-transcriptomic columns are empty when the run did not count introns."""
+    import qc_umi_bins
+
+    _selection(capture)
+    sums = capture.molecule_sums
+    lower = np.array(qc_umi_bins.bin_lower_edges(capture.umi_floor), dtype=np.int64)
+    which = np.searchsorted(lower, capture.gex_umis, side="right") - 1
+    cell = capture.is_cell
+    columns = {"capture_id": capture.capture_id, "umi_bin_lower": lower}
+    measures = (
+        ("n_reads", sums.n_reads),
+        ("n_molecules_one_read", sums.n_one_read),
+        ("n_molecules_non_transcriptomic", sums.n_non_transcriptomic),
+        ("n_umi_mitochondrial", sums.n_mitochondrial),
+    )
+    for name, values in measures:
+        if values is None:
+            columns[f"{name}_in_bin"] = _empty_counts(len(lower))
+            columns[f"{name}_of_cellranger_cells_in_bin"] = _empty_counts(len(lower))
+            continue
+        columns[f"{name}_in_bin"] = _bin_sums(which, len(lower), values)
+        columns[f"{name}_of_cellranger_cells_in_bin"] = _bin_sums(
+            which, len(lower), np.where(cell, values, 0)
+        )
+    table = pd.DataFrame(columns, index=pd.RangeIndex(len(lower)))
+    return _in_dictionary_order(table, MOLECULE_BIN_TABLE, dictionary)
+
+
+def build_sex_marker_capture_table(capture, dictionary=None):
+    """The capture's row of the sex markers the reference holds: their names, X marker first, then
+    the chrY markers found in settings order, and how many were listed and found."""
+    markers = _selection(capture).markers
+    listed = 1 + len(capture.settings["sex_markers"]["chry_markers"])
+    table = pd.DataFrame(
+        {
+            "capture_id": [capture.capture_id],
+            "sex_marker_genes_in_reference": [",".join(markers["gene_name"])],
+            "n_sex_marker_genes_listed": [listed],
+            "n_sex_marker_genes_in_reference": [len(markers)],
+        }
+    )
+    return _in_dictionary_order(table, SEX_MARKER_CAPTURE_TABLE, dictionary)
+
+
 def main(
     molecule_info,
     raw_matrix,
@@ -709,6 +887,8 @@ def main(
     sex_markers_output=None,
     ambient_genes_output=None,
     ambient_capture_output=None,
+    molecule_bins_output=None,
+    sex_marker_capture_output=None,
 ):
     capture = load_capture(
         capture_id,
@@ -750,6 +930,16 @@ def main(
         )
     if ambient_capture_output is not None:
         write_table(build_ambient_capture_table(capture), ambient_capture_output, qc_ambient.CAPTURE_TABLE)
+    if molecule_bins_output is not None:
+        write_table(build_molecule_bin_table(capture), molecule_bins_output, MOLECULE_BIN_TABLE)
+    if sex_marker_capture_output is not None:
+        markers = build_sex_marker_capture_table(capture)
+        write_table(markers, sex_marker_capture_output, SEX_MARKER_CAPTURE_TABLE)
+        logging.info(
+            "%s: sex marker genes in the reference: %s",
+            capture_id,
+            markers["sex_marker_genes_in_reference"].iloc[0],
+        )
     at_floor = capture.gex_umis >= capture.umi_floor
     logging.info(
         "%s: %d raw-matrix barcodes, %d with a Gene Expression UMI; Gene Expression UMIs agree "
@@ -803,4 +993,6 @@ if "snakemake" in globals():
         sex_markers_output=snakemake.output.sex_markers,
         ambient_genes_output=snakemake.output.ambient_genes,
         ambient_capture_output=snakemake.output.ambient_capture,
+        molecule_bins_output=snakemake.output.molecule_bins,
+        sex_marker_capture_output=snakemake.output.sex_marker_capture,
     )

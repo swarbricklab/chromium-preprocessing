@@ -382,6 +382,8 @@ QC_TABLES = [
     QcTable("droplet_pairs.preprocessing.satellite_edits.tsv.gz", rule="qc_bam_pass", domain="uncalled_barcodes_by_edit_source", absent_row_means="zero", capture_status="captures.preprocessing.satellite_edits.satellite_edits_status", enabled=QC_SATELLITE_EDITS),
     QcTable("droplets.preprocessing.satellite_edits.tsv.gz", rule="qc_bam_pass", domain="cellranger_cells_of_assessed_captures", absent_row_means="outside_domain", capture_status="captures.preprocessing.satellite_edits.satellite_edits_status", enabled=QC_SATELLITE_EDITS),
     QcTable("captures.preprocessing.satellite_edits.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.satellite_edits.satellite_edits_status", enabled=QC_SATELLITE_EDITS),
+    QcTable("umi_bins.preprocessing.molecules.tsv", rule="qc_droplets", domain="raw_matrix_barcodes", absent_row_means="not_applicable"),
+    QcTable("captures.preprocessing.sex_markers.tsv", rule="qc_droplets", domain="capture", absent_row_means="not_applicable"),
 ]
 
 
@@ -661,6 +663,10 @@ rule qc_droplets:
     descriptive ambient profile over a stated window of UMI ranks gives each barcode's share on the
     profile's commonest genes, and two sibling tables with each gene's rank in the profile and the
     capture's window and profile values.
+    The counts behind the molecule shares and a non-transcriptomic share over the molecules outside
+    the mitochondrial gene set are in the droplet table too; from the same sums, a sibling table per
+    UMI bin gives reads, molecules with one read, non-transcriptomic molecules and mitochondrial UMIs
+    of all barcodes and of Cell Ranger's cells, and one row names the sex markers the reference holds.
     """
     input:
         molecule_info = qc_input("molecule_info"),
@@ -671,7 +677,9 @@ rule qc_droplets:
         table = qc_table("droplets.preprocessing").path,
         sex_markers = qc_table("droplets.preprocessing.sex_markers").path,
         ambient_genes = qc_table("genes.preprocessing.ambient_rank_window").path,
-        ambient_capture = qc_table("captures.preprocessing.ambient_rank_window").path
+        ambient_capture = qc_table("captures.preprocessing.ambient_rank_window").path,
+        molecule_bins = qc_table("umi_bins.preprocessing.molecules").path,
+        sex_marker_capture = qc_table("captures.preprocessing.sex_markers").path
     log:
         log_dir/"qc/qc_droplets/{capture}.log"
     params:

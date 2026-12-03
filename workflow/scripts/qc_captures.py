@@ -15,7 +15,8 @@ Five groups of columns, each with its own status column where its source can be 
   web summary    the five values of the web summary's hidden diagnostics block, which no saved
                  table holds (web_summary_diagnostics below)
 
-and the raw matrix's path relative to the results folder (outs.results).
+and the paths, relative to the results folder (outs.results), of the raw matrix and of the two
+barcode lists the row was computed from: Cell Ranger's cells and the predemux list.
 
 Every UMI is a Gene Expression UMI, so the antibody counts of a multi capture move no value. Ranks
 are over every barcode of the raw matrix: the rank of a barcode is 1 plus the number of barcodes with
@@ -510,13 +511,16 @@ def capture_row(
     web_summary,
     raw_matrix_path,
     umi_floor,
+    filtered_barcodes_path=None,
+    predemux_barcodes_path=None,
 ):
     """The one row of a capture, as {column: value}.
 
     barcodes, umis: the raw matrix's barcodes and their Gene Expression UMIs; cells, predemux: the
     barcode lists (predemux None when the run has predemux off); facts: qc_run_record's
     cellranger_facts(); metrics: the molecule file's metrics_json; web_summary: the (values, layout)
-    pair of web_summary_diagnostics().
+    pair of web_summary_diagnostics(). The three paths are relative to outs.results; the predemux
+    list's is None when the run has predemux off.
     """
     umis = np.asarray(umis, dtype=np.int64)
     raw_index = pd.Index(barcodes)
@@ -580,7 +584,15 @@ def capture_row(
     for column, key in WEB_SUMMARY_VALUES:
         row[column] = web_values[key]
     row["raw_matrix_path"] = raw_matrix_path
+    row["filtered_barcodes_path"] = filtered_barcodes_path
+    row["predemux_barcodes_path"] = None if is_predemux is None else predemux_barcodes_path
     return row, precondition, web_layout
+
+
+def relative_path(path, results_dir):
+    """A kept file's path relative to the results folder (outs.results), never absolute, so the table
+    reads the same wherever the results folder is."""
+    return os.path.normpath(os.path.relpath(path, results_dir))
 
 
 def build_table(row, dictionary=None):
@@ -616,7 +628,9 @@ def main(
     web = web_summary_diagnostics(web_summary)
     path = os.path.normpath(os.path.relpath(raw_matrix, results_dir))
     row, precondition, layout = capture_row(
-        capture_id, mode, barcodes, umis, cells, predemux, facts, metrics, web, path, umi_floor
+        capture_id, mode, barcodes, umis, cells, predemux, facts, metrics, web, path, umi_floor,
+        filtered_barcodes_path=relative_path(cell_barcodes, results_dir),
+        predemux_barcodes_path=relative_path(predemux_barcodes, results_dir) if predemux_barcodes else None,
     )
     n_rows = write_table(build_table(row), output, TABLE)
     logging.info(

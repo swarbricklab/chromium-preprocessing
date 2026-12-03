@@ -810,8 +810,9 @@ default ribosomal-protein set too. Each marker gene's count is in a sibling tabl
 `gene_id`, with `sex_marker_gene_name`, `sex_marker_set` (`x_marker` or `chry_marker`) and
 `n_umi_on_sex_marker`. It has a row only for a droplet candidate and marker gene with at least one
 UMI, so a missing pair is 0. `sex_calls.csv` and the sex typing do not change.
-A chrY marker that the reference lacks has no row either, as a marker with no UMI has none: only the
-rule log names it.
+A chrY marker that the reference lacks has no row either, as a marker with no UMI has none. The
+capture row `captures.preprocessing.sex_markers.tsv` names the markers the reference holds, so the
+two cases can be told apart (see "Molecule counts per droplet and per UMI bin").
 
 A gene set whose pattern matches no feature, an X marker the reference lacks, or a chrY list none of
 whose genes it holds stops the rule before it reads the molecule file, so a zero is never written for
@@ -906,6 +907,7 @@ other per-capture record on that column.
 | `second_step_umi_floor_from_ranks` | the same curve, at the first rank Cell Ranger 9.0.1 takes as ambient for the chemistry |
 | `share_reads_with_tso`, `share_reads_low_support_umi`, `share_reads_corrected_barcode`, `share_index1_bases_q30`, `share_index2_bases_q30` | the web summary's hidden diagnostics block, copied (Cell Ranger's `tso_frac`, `low_support_umi_reads_frac`, `corrected_bc_frac`, `i1_bases_with_q30_frac`, `i2_bases_with_q30_frac`) |
 | `raw_matrix_path` | the raw matrix the row was computed from, relative to `outs.results` |
+| `filtered_barcodes_path`, `predemux_barcodes_path` | the two barcode lists the row was computed from, Cell Ranger's cells and the predemux list, relative to `outs.results`; the second is empty, with `predemux_list_status`, when predemux is off |
 
 Every UMI is a Gene Expression UMI. A rank is 1 plus the number of barcodes with more UMIs, as the
 droplet table's `umi_rank`, so no value depends on how tied barcodes are ordered. The values of the
@@ -975,6 +977,8 @@ The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells
 | The FASTQ set per capture: files by format and the read counts | `summary/captures.preprocessing.fastq.tsv` |
 | Satellite barcodes and their molecules per UMI bin | `summary/umi_bins.preprocessing.satellites.tsv` |
 | Reads of satellite edits per capture, for the cells and the decoys | `summary/captures.preprocessing.satellite_edits.tsv` |
+| Reads, molecules with one read, non-transcriptomic molecules and mitochondrial UMIs per UMI bin, for all barcodes and for Cell Ranger's cells | `summary/umi_bins.preprocessing.molecules.tsv` |
+| The sex markers each capture's reference holds | `summary/captures.preprocessing.sex_markers.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
@@ -1462,6 +1466,52 @@ the cohort copies and the cohort run record have fixed names, so a count run and
 one root would overwrite each other's. A consumer that sets the key tracks the root as
 the output of a stage of its own, which runs the diagnostics rules as on any finished tree: explicit
 targets, `--rerun-triggers mtime` and `--allowed-rules`.
+
+### Molecule counts per droplet and per UMI bin
+
+The droplet table also gives the counts behind its two molecule shares, and a non-transcriptomic
+share over the molecules outside the mitochondrial gene set. All come from the molecule file's Gene
+Expression molecules, in the same pass as the shares.
+
+| Columns | What they count |
+|---------|-----------------|
+| `n_molecules_one_read` | molecules with exactly one counted read; `share_molecules_one_read` is this count over `n_umi` |
+| `n_molecules_non_transcriptomic` | molecules Cell Ranger marks `umi_type` 0; `share_molecules_non_transcriptomic` is this count over `n_umi` |
+| `n_molecules_off_mitochondrial` | molecules on genes outside the mitochondrial gene set (`params.qc.reference.gene-sets.mitochondrial`): `n_umi` less `n_umi_mitochondrial` |
+| `n_molecules_non_transcriptomic_off_mitochondrial`, `share_molecules_non_transcriptomic_off_mitochondrial` | of those, the molecules marked `umi_type` 0, and their share of `n_molecules_off_mitochondrial` |
+
+The mitochondrial mRNAs are counted as transcriptomic, so they lower `share_molecules_non_transcriptomic`
+of a barcode rich in mitochondrial RNA whatever its nuclear content. The share over the molecules
+outside the set leaves them out of both counts. For example, a barcode with 100 molecules, 60 of them
+on the set and 20 of the other 40 marked `umi_type` 0, has `share_molecules_non_transcriptomic` 0.2
+and `share_molecules_non_transcriptomic_off_mitochondrial` 0.5. To count the molecules on the set, the
+rule maps the gene set from the raw matrix's features to the molecule file's and reads the file's
+`feature_idx` once more. It stops when the two files list other Gene Expression features, or when the
+molecules on the set differ from the raw matrix's `n_umi_mitochondrial` for any barcode. When the run
+did not count introns, the three non-transcriptomic columns are empty, as the share is.
+
+Two sibling tables come from the same per-barcode sums, with no further read of a file:
+
+- `summary/qc/<capture>/umi_bins.preprocessing.molecules.tsv` has one row per bin of Gene Expression
+  UMIs, keyed `capture_id` and `umi_bin_lower`, with the bins and edges of
+  `umi_bins.preprocessing.tsv`, the bins under the UMI floor included. Per bin it gives the reads
+  counted to Gene Expression molecules (`n_reads_in_bin`), the molecules with one read, the
+  non-transcriptomic molecules and the UMIs on the mitochondrial gene set, each for every barcode of
+  the bin and, in a second column ending in `_of_cellranger_cells_in_bin`, for the bin's Cell Ranger
+  cells. Over all bins a column sums to the capture's total over the molecule file, and a cells'
+  column sums to the droplet table's column over Cell Ranger's cells. Its unit is `umi_bins`, so it
+  has a cohort copy.
+- `summary/qc/<capture>/captures.preprocessing.sex_markers.tsv` has one row per capture:
+  `sex_marker_genes_in_reference` names the sex typing's markers that the raw matrix holds as Gene
+  Expression features (the X-inactivation marker first, then the chrY markers found, in their listed
+  order), with `n_sex_marker_genes_listed` and `n_sex_marker_genes_in_reference`. A listed chrY
+  marker missing from it is absent from the reference; one present in it with no row in
+  `droplets.preprocessing.sex_markers.tsv` for a barcode has no UMI there.
+
+The capture table gives the two barcode lists it was computed from, `filtered_barcodes_path` (Cell
+Ranger's cells) and `predemux_barcodes_path` (the predemux list, empty when predemux is off), relative
+to `outs.results` like `raw_matrix_path`. A selector of empty droplets that leaves out every cell
+needs both: a Cell Ranger cell that the predemux filter dropped is in the first list only.
 
 ### References
 
