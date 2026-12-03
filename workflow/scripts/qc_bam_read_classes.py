@@ -14,9 +14,11 @@ sites (such as the reads a pileup admits).
 Writes two tables:
   - droplets.preprocessing.read_classes.tsv.gz: one row per barcode at or above the pass's floor of
     Gene Expression reads. n_bam_reads_classified is the barcode's Gene Expression reads (the
-    denominator of every class), then one column n_bam_reads_class_<name> per class, and
+    denominator of every class), then one column n_bam_reads_class_<name> per class,
     share_bam_reads_intronic: region_intron over region_intron plus region_exon (the per-read
-    intronic fraction, DropletQC's nuclear fraction).
+    intronic fraction, DropletQC's nuclear fraction), and share_bam_reads_intronic_off_mitochondrial:
+    region_intron over region_intron plus region_exon_off_mitochondrial, the same fraction with the
+    mitochondrial genes' exonic reads left out of the denominator.
   - read_classes.preprocessing.tsv: one row per class, over every Gene Expression read of the
     capture: the reads classified, the reads in the class, those of them without a CB tag, and the
     share.
@@ -510,6 +512,12 @@ class Accumulator(_Base):
         if exon is not None and intron is not None:
             transcribed = (exon + intron).to_numpy()
             df["share_bam_reads_intronic"] = np.where(
+                transcribed > 0, intron.to_numpy() / np.maximum(transcribed, 1), np.nan
+            )
+        nuclear = df.get(COLUMN_PREFIX + "region_exon_off_mitochondrial")
+        if nuclear is not None and intron is not None:
+            transcribed = (nuclear + intron).to_numpy()
+            df["share_bam_reads_intronic_off_mitochondrial"] = np.where(
                 transcribed > 0, intron.to_numpy() / np.maximum(transcribed, 1), np.nan
             )
         df["read_class_intervals_status"] = self._status_of("overlaps_intervals")
