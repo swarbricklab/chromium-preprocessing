@@ -137,3 +137,7 @@ set-resources:
         threads: "1"
         mem: "24GB"  # measured 13.4 GB peak and 47 s of CPU on a molecule file of 424 million molecules (1.8 GB); about 32 bytes per molecule
         runtime: "30m"
+    qc_predemux_cell_values:
+        threads: "1"
+        mem: "6GB"  # measured 0.1 to 1.8 GB peak and under 4 s of CPU on 21 filtered matrices of 1 to 109 MB
+        runtime: "10m"

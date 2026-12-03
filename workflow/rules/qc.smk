@@ -178,6 +178,7 @@ class QcTable(
 QC_TABLES = [
     QcTable("umi_bins.preprocessing.tsv", rule="qc_umi_bins", domain="raw_matrix_barcodes", absent_row_means="not_applicable"),
     QcTable("droplets.preprocessing.tsv.gz", rule="qc_droplets", domain="droplet_candidates", absent_row_means="not_applicable"),
+    QcTable("droplets.preprocessing.predemux.tsv.gz", rule="qc_predemux_cell_values", domain="cellranger_cells", absent_row_means="outside_domain", enabled=QC_PREDEMUX),
 ]
 
 
@@ -237,6 +238,7 @@ def _qc_kept_outputs():
             rules.predemux_filter_seurat.output.barcodes if QC_PREDEMUX else []
         ),
         "bams": bams if QC_CREATE_BAM else [],
+        "filtered_matrix": rules.restructure_h5.output.mat,
     }
 
 
@@ -253,6 +255,7 @@ def qc_input(name):
       web_summary        the capture's web summary under the reports folder
       predemux_barcodes  the predemux list; [] when predemux is off
       bams               BAM and index; multi adds the unassigned BAM; [] when create-bam is off
+      filtered_matrix    Cell Ranger's filtered matrix (.h5), the file the predemux filter reads
     """
 
     def _input(wildcards):
@@ -451,3 +454,41 @@ rule qc_droplets:
         "../envs/qc.yaml"
     script:
         "../scripts/qc_droplets.py"
+QC_PREDEMUX_SETTINGS = config["params"].get("predemux", {}) if QC_PREDEMUX else {}
+
+
+def _qc_predemux_list(wildcards):
+    """The predemux list, with a clear error when the run has no predemux filter."""
+    if not QC_PREDEMUX:
+        raise WorkflowError(
+            "droplets.preprocessing.predemux is built only when params.extras.predemux is true"
+        )
+    return qc_input("predemux_barcodes")(wildcards)
+
+
+rule qc_predemux_cell_values:
+    """
+    What the predemux filter did to each Cell Ranger cell: the three values it tests (genes,
+    UMIs, the share of UMIs in features matching mito-pattern), each test's outcome taken alone
+    and the first test failed in the filter's order (none for a cell it keeps). The values are
+    recomputed from the kept filtered matrix, so the filter does not re-run; the job stops, and
+    writes nothing, unless the cells it keeps are exactly the filter's barcode list. That check
+    sees only a difference in the kept cells, so the run's config must be the one the filter ran
+    with. Built only when predemux is on.
+    """
+    input:
+        filtered_matrix = qc_input("filtered_matrix"),
+        predemux_barcodes = _qc_predemux_list
+    output:
+        table = qc_table("droplets.preprocessing.predemux").path
+    log:
+        log_dir/"qc/qc_predemux_cell_values/{capture}.log"
+    params:
+        min_genes = QC_PREDEMUX_SETTINGS.get("min-gene-count"),
+        max_mito = QC_PREDEMUX_SETTINGS.get("max-mito"),
+        min_umi = QC_PREDEMUX_SETTINGS.get("min-umi-count"),
+        mito_pattern = QC_PREDEMUX_SETTINGS.get("mito-pattern")
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_predemux_cell_values.py"
