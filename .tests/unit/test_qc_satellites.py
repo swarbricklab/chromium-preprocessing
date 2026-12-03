@@ -89,7 +89,35 @@ def write_h5(path, molecules, whitelist=V3, gem_groups=None, umi_length=UMI_LENG
         h.create_dataset("metrics_json", data=json.dumps(metrics))
 
 
-def run(tmp, whitelist=V3, umi_floor=2, chunk=1 << 24, gem_groups=None, umi_length=UMI_LENGTH,
+EDIT_PAIR_COLUMNS = ("capture_id", "barcode", "source_barcode", "is_source_decoy", "n_bam_reads_base_deleted",
+                     "n_bam_reads_base_inserted", "n_bam_molecules_base_deleted", "n_bam_molecules_base_inserted")
+DECOY = "GTGTGTGTGTGTGTGT"
+# The BAM routes: (barcode, source, is decoy, molecules deleted, molecules inserted). U6 traces to C2
+# by deletion only; U1 gains an inserted molecule of C3 beside its two of C1; U2 gains two deleted
+# molecules of C2 beside its second-block one, more than its two molecules (the sum is capped); U4
+# has a decoy hit (the null); U5, under the floor, has one of C1; a barcode outside the molecule file
+# has reads and no molecule.
+EDIT_PAIRS = [
+    (U6, C2, False, 2, 0), (U1, C3, False, 0, 1), (U2, C2, False, 2, 0), (U4, DECOY, True, 1, 0),
+    (U5, C1, False, 1, 0), ("CCCCCCCCCCCCCCCC", C1, False, 0, 0),
+]
+
+
+def write_edits(tmp, status="assessed", pairs=EDIT_PAIRS):
+    paths = (os.path.join(tmp, "droplet_pairs.preprocessing.satellite_edits.tsv.gz"),
+             os.path.join(tmp, "captures.preprocessing.satellite_edits.tsv"))
+    import gzip
+
+    with gzip.open(paths[0], "wt") as handle:
+        handle.write("\t".join(EDIT_PAIR_COLUMNS) + "\n")
+        for b, s, decoy, d, i in pairs:
+            handle.write(f"capA\t{b}-1\t{s}-1\t{'true' if decoy else 'false'}\t{d + 1}\t{i}\t{d}\t{i}\n")
+    with open(paths[1], "w") as handle:
+        handle.write(f"capture_id\tsatellite_edits_status\ncapA\t{status}\n")
+    return paths
+
+
+def run(tmp, whitelist=V3, umi_floor=2, chunk=1 << 24, gem_groups=None, umi_length=UMI_LENGTH, edits=None,
         cells_called=CELLS):
     h5 = os.path.join(tmp, "molecule_info.h5")
     cells = os.path.join(tmp, "barcodes.tsv")
@@ -98,7 +126,9 @@ def run(tmp, whitelist=V3, umi_floor=2, chunk=1 << 24, gem_groups=None, umi_leng
         handle.write("".join(f"{c}-1\n" for c in cells_called))
     droplets = os.path.join(tmp, "droplets.preprocessing.satellites.tsv.gz")
     bins = os.path.join(tmp, "umi_bins.preprocessing.satellites.tsv")
-    sat.main(h5, cells, droplets, bins, "capA", umi_floor, chunk_molecules=chunk)
+    edit_pairs, edit_capture = edits or (None, None)
+    sat.main(h5, cells, droplets, bins, "capA", umi_floor, chunk_molecules=chunk, edit_pairs=edit_pairs,
+             edit_capture=edit_capture)
     assert check_qc_tables.check_files([droplets, bins]) == 0
     import gzip
 
@@ -163,6 +193,11 @@ def test_block_whitelist():
             assert (two["n_molecules_two_substitutions_null_in_bin"], two["n_molecules_second_block_null_in_bin"]) == ("1", "0")
             assert rows[f"{U1}-1"]["block_relations_status"] == "second_block_counted"
             assert bins[20]["n_uncalled_barcodes_in_bin"] == "0" and bins[20]["share_molecules_untraced_in_bin"] == ""
+            # Without the BAM pass's tables the edit routes are not assessed and their columns empty.
+            assert (r["edit_routes_status"], r["n_molecules_base_deleted"], r["n_molecules_base_inserted_null"]) == ("not_assessed", "", "")
+            assert (two["bin_edit_routes_status"], two["n_molecules_base_deleted_in_bin"]) == ("not_assessed", "")
+
+
 def test_no_cell_called():
     """Cell Ranger called no cell: every barcode at the floor is an uncalled candidate, none traces
     to a cell, and both tables are written and checked."""
@@ -173,6 +208,46 @@ def test_no_cell_called():
         assert sum(int(b["n_molecules_traced_in_bin"]) for b in bins.values()) == 0
 
 
+def test_edit_routes():
+    with tempfile.TemporaryDirectory() as tmp:
+        rows, bins = run(tmp, edits=write_edits(tmp))
+    r = rows[f"{U6}-1"]
+    assert (r["n_molecules_traced"], r["share_molecules_traced"], r["source_barcode"], r["satellite_route"]) == ("2", "1", f"{C2}-1", "base_deleted")
+    assert (r["n_molecules_base_deleted"], r["n_molecules_traced_to_source"], r["n_reads_shared_in_satellite"]) == ("2", "2", "0")
+    assert r["edit_routes_status"] == "assessed" and r["n_molecules_shared_other_barcode"] == "1"
+    r = rows[f"{U1}-1"]  # two molecules of C1 by two substitutions, one of C3 inserted
+    assert (r["n_molecules_traced"], r["n_satellite_sources"], r["source_barcode"], r["satellite_route"]) == ("3", "2", f"{C1}-1", "two_substitutions")
+    assert (r["n_molecules_base_inserted"], r["n_reads_shared_in_satellite"]) == ("1", "3")
+    r = rows[f"{U2}-1"]  # one second-block molecule and two deleted, capped at its two molecules
+    assert (r["n_molecules_traced"], r["satellite_route"], r["n_molecules_traced_to_source"]) == ("2", "base_deleted", "2")
+    r = rows[f"{U4}-1"]  # the reversed-UMI null and the decoy null, capped at two molecules
+    assert (r["n_molecules_traced_null"], r["n_molecules_base_deleted_null"], r["n_molecules_traced"]) == ("2", "1", "0")
+    one, two = bins[1], bins[2]
+    assert (one["n_molecules_base_deleted_in_bin"], one["n_molecules_traced_in_bin"], one["n_barcodes_route_base_deleted_in_bin"]) == ("1", "1", "1")
+    assert (two["n_molecules_traced_in_bin"], two["n_molecules_traced_null_in_bin"]) == ("9", "2")
+    assert (two["n_barcodes_route_two_substitutions_in_bin"], two["n_barcodes_route_second_block_in_bin"],
+            two["n_barcodes_route_base_deleted_in_bin"], two["n_barcodes_route_base_inserted_in_bin"]) == ("2", "0", "2", "0")
+    assert (two["n_molecules_base_deleted_in_bin"], two["n_molecules_base_inserted_in_bin"], two["n_molecules_base_deleted_null_in_bin"]) == ("4", "1", "1")
+    assert (two["n_barcodes_untraced_in_bin"], two["n_barcodes_half_traced_in_bin"], two["n_barcodes_half_traced_null_in_bin"]) == ("2", "4", "1")
+    assert two["bin_edit_routes_status"] == "assessed"
+
+
+def test_edit_routes_not_assessed_by_the_pass():
+    with tempfile.TemporaryDirectory() as tmp:
+        rows, bins = run(tmp, edits=write_edits(tmp, status="precondition_not_met"))
+    r = rows[f"{U6}-1"]
+    assert (r["edit_routes_status"], r["n_molecules_base_deleted"], r["satellite_route"]) == ("precondition_not_met", "", "none")
+    assert bins[2]["n_molecules_traced_in_bin"] == "5"
+
+
+def test_edit_source_must_be_a_cell():
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            run(tmp, edits=write_edits(tmp, pairs=[(U6, U1, False, 1, 0)]))
+        except ValueError as err:
+            assert "not a Cell Ranger cell" in str(err)
+        else:
+            raise AssertionError("a source that is not a cell was accepted")
 
 
 def test_other_whitelist():

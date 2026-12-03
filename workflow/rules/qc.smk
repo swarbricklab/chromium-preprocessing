@@ -100,6 +100,9 @@ QC_DEFAULTS = {
             "enabled": True,
             "putative-optical-duplicates": False,
         },
+        "satellite-edits": {
+            "enabled": True,
+        },
     },
 }
 # Numbers that fix what a column means or how a file is sampled. They are module constants and not
@@ -149,6 +152,9 @@ QC_UMI_FLOOR = int(QC_SETTINGS["umi-floor"])
 QC_CELL_CALLING = bool(QC_SETTINGS["cell-calling"]["enabled"])
 QC_BAM_PASS = bool(QC_SETTINGS["bam-pass"]["enabled"])
 QC_READ_CLASSES = QC_BAM_PASS and bool(QC_SETTINGS["bam-pass"]["read-classes"]["enabled"])
+QC_SATELLITE_EDITS = QC_BAM_PASS and bool(
+    QC_SETTINGS["bam-pass"]["satellite-edits"]["enabled"]
+)
 # The Cell Ranger module of the Cell Ranger rules. Not an f-string inside envmodules: Snakemake 7.32.4
 # on Python 3.12 splits one there into two module names.
 QC_CELLRANGER_MODULE = "cellranger/{}".format(config["modules"]["cellranger"])
@@ -364,6 +370,9 @@ QC_TABLES = [
     QcTable("captures.preprocessing.fastq.tsv", rule="qc_fastq_set", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.fastq.fastq_set_status"),
     QcTable("droplets.preprocessing.satellites.tsv.gz", rule="qc_satellites", domain="uncalled_droplet_candidates", absent_row_means="outside_domain"),
     QcTable("umi_bins.preprocessing.satellites.tsv", rule="qc_satellites", domain="uncalled_barcodes_by_umi_bin", absent_row_means="not_applicable"),
+    QcTable("droplet_pairs.preprocessing.satellite_edits.tsv.gz", rule="qc_bam_pass", domain="uncalled_barcodes_by_edit_source", absent_row_means="zero", capture_status="captures.preprocessing.satellite_edits.satellite_edits_status", enabled=QC_SATELLITE_EDITS),
+    QcTable("droplets.preprocessing.satellite_edits.tsv.gz", rule="qc_bam_pass", domain="cellranger_cells_of_assessed_captures", absent_row_means="outside_domain", capture_status="captures.preprocessing.satellite_edits.satellite_edits_status", enabled=QC_SATELLITE_EDITS),
+    QcTable("captures.preprocessing.satellite_edits.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.satellite_edits.satellite_edits_status", enabled=QC_SATELLITE_EDITS),
 ]
 
 
@@ -968,6 +977,8 @@ QC_BAM_PASS_READ_FLOOR = int(QC_SETTINGS["bam-pass"]["read-floor"])
 QC_MISMATCH_CONTIGS = list(QC_SETTINGS["reference"]["mismatch-contigs"])
 # short_cdna: the GTF of the reference folder (ancient(): a re-checkout or a file added to the
 # folder must not re-plan the pass), the capture table for the chemistry, and Cell Ranger's cells.
+# A kept output flagged ancient() (the cell list) does not re-plan the pass when only its time
+# changes: Cell Ranger writing new cells also writes a new BAM, which does.
 QC_SHORT_CDNA_SETTINGS = {
     "long_gene_bases": QC_CONSTANTS["short_cdna_long_gene_bases"],
     "start_window": QC_CONSTANTS["short_cdna_start_window"],
@@ -990,7 +1001,7 @@ QC_BAM_PASS_ACCUMULATORS = {
             # ancient(): the chemistry of a finished run does not change, and without it any re-run
             # of qc_captures would re-plan the pass, the costliest diagnostics job, for every capture.
             "captures": ancient(qc_table("captures.preprocessing").path),
-            "cell_barcodes": "cell_barcodes",
+            "cell_barcodes": ancient("cell_barcodes"),
         },
     },
 }
@@ -1032,6 +1043,30 @@ if QC_READ_CLASSES:
         "settings": qc_read_class_settings(),
     }
 QC_RUN_PARAMETERS["bam_pass_read_classes_enabled"] = QC_READ_CLASSES
+# satellite_edits (params.qc.bam-pass.satellite-edits.enabled, default true): reads whose raw
+# barcode is a called cell's barcode with one base deleted or inserted, with a decoy null. Its
+# inputs: the capture table for the chemistry, Cell Ranger's cells, and the raw matrix's barcodes
+# less the droplet table's, the pool of decoys. The two diagnostics tables are ancient(): a re-run
+# of their cheap rules must not re-plan the pass. qc_satellites reads its tables. Off, it is not
+# registered and the rule declares none of its tables.
+if QC_SATELLITE_EDITS:
+    QC_BAM_PASS_ACCUMULATORS["satellite_edits"] = {
+        "tables": [
+            "droplet_pairs.preprocessing.satellite_edits",
+            "droplets.preprocessing.satellite_edits",
+            "captures.preprocessing.satellite_edits",
+        ],
+        # umi_floor is listed because the decoys are drawn from the barcodes under it: a change of
+        # the floor then re-runs the pass, and the run record says which floor the null used.
+        "settings": {"decoy_seed": 1, "umi_floor": QC_UMI_FLOOR},
+        "inputs": {
+            "captures": ancient(qc_table("captures.preprocessing").path),
+            "cell_barcodes": ancient("cell_barcodes"),
+            "raw_barcodes": ancient("raw_barcodes"),
+            "droplets": ancient(qc_table("droplets.preprocessing").path),
+        },
+    }
+QC_RUN_PARAMETERS["bam_pass_satellite_edits_enabled"] = QC_SATELLITE_EDITS
 QC_RUN_PARAMETERS["bam_pass_enabled"] = QC_BAM_PASS
 QC_RUN_PARAMETERS["bam_pass_read_floor"] = QC_BAM_PASS_READ_FLOOR
 QC_RUN_PARAMETERS["bam_pass_accumulators"] = {
@@ -1042,10 +1077,11 @@ QC_RUN_PARAMETERS["bam_pass_accumulators"] = {
 def _qc_bam_pass_inputs(wildcards):
     """
     The capture's BAMs and indexes, and each accumulator's extra inputs, named
-    <accumulator>__<input>. A path input with {capture} in it (another diagnostics table of the
-    capture) is given for this capture, and stays ancient() when it was flagged so. With
-    create-bam: false there is no BAM and no extra input is declared: nothing would read one, and
-    the pass must not wait on another rule or need the reference to say bam_not_produced.
+    <accumulator>__<input>. A kept output (by name) or a path input with {capture} in it (another
+    diagnostics table of the capture) is given for this capture, and stays ancient() when it was
+    flagged so. With create-bam: false there is no BAM and no extra input is declared: nothing would
+    read one, and the pass must not wait on another rule or need the reference to say
+    bam_not_produced.
     """
     kept = _qc_kept_outputs()
     inputs = {"bams": qc_input("bams")(wildcards)}
@@ -1061,6 +1097,8 @@ def _qc_bam_pass_inputs(wildcards):
             text = str(source)
             if text in kept:
                 path = qc_input(text)(wildcards)
+                if is_ancient:
+                    path = ancient(path)
             elif "{capture}" in text:
                 path = text.replace("{capture}", wildcards.capture)
                 if is_ancient:
@@ -1088,10 +1126,14 @@ rule qc_bam_pass:
     capture row of records and reads read, and each accumulator's tables: mismatches, aligned and
     soft-clipped bases per barcode; reads per flow cell for the capture and, when it was sequenced
     on two flow cells or more, per barcode; reads that start with the template-switch oligo per
-    barcode, with a preparation index per capture (3' libraries); and reads per read class, per
-    barcode and per capture (params.qc.read-classes). Stops, and writes nothing, when a chunk reads
-    another number of records than the BAM index counts or a process dies. With create-bam: false
-    no BAM is declared and the capture row says bam_not_produced.
+    barcode, with a preparation index per capture (3' libraries); reads per read class, per
+    barcode and per capture (params.qc.bam-pass.read-classes); and reads outside the called cells
+    whose raw barcode is a called cell's barcode with one base deleted or inserted, per uncalled
+    barcode and source, per cell and per capture, with a decoy null (3' and 5' libraries;
+    params.qc.bam-pass.satellite-edits).
+    Stops, and writes nothing, when a chunk reads another number of records than the BAM index
+    counts or a process dies. With create-bam: false no BAM is declared and the capture row says
+    bam_not_produced.
     It also stops, before any chunk is read, when more than 1 per cent of the first 100,000 records
     with a CB tag of a BAM carry a barcode outside the raw matrix's barcode list, as a BAM of another
     capture would.
@@ -1165,29 +1207,53 @@ rule qc_fastq_set:
 
 # --- Satellites ------------------------------------------------------------------------------------
 # Uncalled barcodes that hold a called cell's molecules under a second barcode, from the molecule file
-# alone. The per-barcode table is a sibling of the droplet table on (capture_id, barcode); the bin
-# table's unit is umi_bins, so it gets a cohort copy.
+# and, when the BAM pass's satellite-edit tables are built, from the raw barcode of each read. The
+# per-barcode table is a sibling of the droplet table on (capture_id, barcode); the bin table's unit
+# is umi_bins, so it gets a cohort copy.
+
+
+def _qc_satellites_inputs(wildcards):
+    """
+    The molecule file and the cells; and the BAM pass's satellite-edit tables of the capture when the
+    run builds them (params.qc.bam-pass.enabled and params.qc.bam-pass.satellite-edits.enabled true,
+    and BAMs kept). They are
+    plain inputs: a new pass re-runs this rule, while nothing this rule writes is an input of the pass.
+    """
+    inputs = {
+        "molecule_info": qc_input("molecule_info")(wildcards),
+        "cell_barcodes": qc_input("cell_barcodes")(wildcards),
+    }
+    if QC_SATELLITE_EDITS and QC_CREATE_BAM:
+        for key, table in (
+            ("edit_pairs", "droplet_pairs.preprocessing.satellite_edits"),
+            ("edit_capture", "captures.preprocessing.satellite_edits"),
+        ):
+            inputs[key] = expand(qc_table(table).path, capture=wildcards.capture)[0]
+    return inputs
 
 
 rule qc_satellites:
     """
     For each Gene Expression molecule of a barcode Cell Ranger did not call, the called cells that
     hold a molecule of the same gene and UMI, and how the two barcodes relate (two substitutions,
-    the same second block, the same first block, or none of these), with a reversed-UMI null. One
-    row per uncalled droplet candidate names the cell that holds most of its traced molecules
-    (source_barcode) and the route; one row per UMI bin counts barcodes and molecules by route, the
-    bins below the UMI floor included. Nothing is filtered and no cut point is set.
+    the same second block, the same first block, or none of these), with a reversed-UMI null; and,
+    from the BAM pass, the molecules whose raw barcode is a called cell's barcode with one base
+    deleted or inserted, with a decoy null. One row per uncalled droplet candidate names the cell to
+    which most of its traced molecules trace (source_barcode) and the route; one row per UMI bin counts
+    barcodes and molecules by route, the bins below the UMI floor included. Nothing is filtered and
+    no cut point is set.
     """
     input:
-        molecule_info = qc_input("molecule_info"),
-        cell_barcodes = qc_input("cell_barcodes")
+        unpack(_qc_satellites_inputs)
     output:
         droplets = qc_table("droplets.preprocessing.satellites").path,
         bins = qc_table("umi_bins.preprocessing.satellites").path
     log:
         log_dir/"qc/qc_satellites/{capture}.log"
     params:
-        umi_floor = QC_UMI_FLOOR
+        umi_floor = QC_UMI_FLOOR,
+        # edit_routes_status when the pass's tables are not inputs.
+        edit_status = "not_assessed" if QC_CREATE_BAM else "bam_not_produced"
     conda:
         "../envs/qc.yaml"
     script:

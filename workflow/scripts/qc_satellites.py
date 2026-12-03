@@ -33,15 +33,21 @@ chance and never traces. The null measures chance: the same search with the unca
 read backwards, given for each relation. A UMI that reads the same backwards (a palindrome) is left
 out of the null, since its reversal is itself.
 
-source_barcode names the called cell that holds most of the barcode's traced molecules, with the
-route most of them take (satellite_route), how many it holds and the reads each side gives them.
-No cut point is set: a barcode with one traced molecule of fifty names its source, and the counts
-say how much of it traces.
+Two more routes need the raw barcode of each read, which the molecule file does not keep: a bead
+oligo with one base deleted (base_deleted) or inserted (base_inserted) gives reads whose raw barcode
+is the cell's barcode with that edit and whose UMI moved by one base, so the satellite's molecules
+carry UMIs the cell does not hold. The BAM pass finds them (workflow/scripts/qc_bam_satellite_edits.py)
+and writes, per uncalled barcode and source, the molecules of each route, with a decoy null. When its
+tables are given and its status is assessed, this script adds those molecules to the barcode's traced
+molecules and to its candidate sources (edit_routes_status assessed). The two kinds are added, not
+joined molecule by molecule: a shared molecule keeps the cell's UMI and a molecule of an edited
+oligo carries a shifted one, so they are different molecules; each sum is capped at the barcode's
+molecules. Without those tables the edit columns are empty and edit_routes_status says why.
 
-Routes that need the raw barcode of each read (a bead oligo with one base deleted or inserted) are
-not in the molecule file. A later pass over the BAM can add them as more trace arrays per molecule
-(see trace_by_molecule_file and summarise below): source_barcode and the bins are computed over every
-route given.
+source_barcode names the called cell to which most of the barcode's traced molecules trace, by any
+route, with the route most of them take (satellite_route; on a tie the first in ALL_ROUTES), how many
+and the reads each side gives the molecules the two share. No cut point is set: a barcode with one
+traced molecule of fifty names its source, and the counts say how much of it traces.
 
 Outputs (written with qc_io.write_table):
   droplets.preprocessing.satellites.tsv.gz   one row per uncalled droplet candidate (Gene
@@ -57,7 +63,14 @@ import logging
 import numpy as np
 import pandas as pd
 
-from qc_io import read_barcode_list, read_dictionary, write_table, GENE_EXPRESSION
+from qc_io import (
+    GENE_EXPRESSION,
+    STATUS_ASSESSED,
+    STATUS_NOT_ASSESSED,
+    read_barcode_list,
+    read_dictionary,
+    write_table,
+)
 from qc_index_hopping import MoleculeFile, reverse_umi
 from qc_umi_bins import bin_lower_edges
 
@@ -70,6 +83,10 @@ ROUTES = ("two_substitutions", "second_block", "first_block")
 OTHER = len(ROUTES)          # shared with a cell under an unrelated barcode only
 NONE = OTHER + 1             # shared with no cell
 ROUTE_NONE = "none"
+# The routes of the BAM pass, after the molecule-file relations: codes len(ROUTES) and up in
+# ALL_ROUTES, the order a tie between routes for one source is settled in.
+EDIT_ROUTES = ("base_deleted", "base_inserted")
+ALL_ROUTES = ROUTES + EDIT_ROUTES
 # Whitelists built as every pairing of a seven-base first block with a nine-base second block.
 BLOCK_WHITELISTS = ("3M-february-2018", "737K-august-2016")
 # The second-block relation traces only with UMIs of at least this many bases; the first-block
@@ -316,14 +333,90 @@ def trace_by_molecule_file(queries, cells, codes, width, blocks, umi_length, cou
     return best, best_null, palindrome, joined
 
 
+# --- the BAM routes --------------------------------------------------------------------------
+
+
+class Edits:
+    """The BAM routes of a capture. status: edit_routes_status. molecules and null: per barcode
+    index, the molecules of base_deleted (row 0) and base_inserted (row 1), and the same under the
+    decoy null. pairs: (barcode index, source cell index, route code in ALL_ROUTES, molecules), one
+    entry per pair and route with a molecule."""
+
+    def __init__(self, status, n_barcodes):
+        self.status = status
+        self.molecules = np.zeros((len(EDIT_ROUTES), n_barcodes), dtype=np.int64)
+        self.null = np.zeros((len(EDIT_ROUTES), n_barcodes), dtype=np.int64)
+        empty = np.zeros(0, dtype=np.int64)
+        self.pairs = (empty, empty, empty, empty)
+
+    @property
+    def assessed(self):
+        return self.status == STATUS_ASSESSED
+
+
+def _positions(names, barcodes):
+    """Index of each barcode among names (sorted), -1 where absent."""
+    barcodes = np.asarray(barcodes, dtype=str)
+    if not barcodes.size:
+        return np.zeros(0, dtype=np.int64)
+    position = np.searchsorted(names, barcodes)
+    inside = position < names.size
+    found = np.zeros(barcodes.size, dtype=bool)
+    found[inside] = names[position[inside]] == barcodes[inside]
+    return np.where(found, position, -1).astype(np.int64)
+
+
+def read_edits(pairs_path, capture_path, names, is_cell):
+    """The BAM pass's satellite-edit tables of the capture, as an Edits over the molecule file's
+    barcodes (names, sorted, with the GEM group appended). Stops when a source named as a cell is
+    not a Cell Ranger cell, or a barcode with a molecule of a route is not in the molecule file."""
+    capture = pd.read_csv(capture_path, sep="\t", dtype=str, keep_default_na=False)
+    if len(capture) != 1:
+        raise ValueError(f"{capture_path}: expected one capture row")
+    edits = Edits(capture["satellite_edits_status"].iloc[0], names.size)
+    if not edits.assessed:
+        return edits
+    table = pd.read_csv(pairs_path, sep="\t", dtype=str, keep_default_na=False)
+    if table.empty:
+        return edits
+    molecules = table[["n_bam_molecules_base_deleted", "n_bam_molecules_base_inserted"]].to_numpy(
+        dtype=np.int64
+    )
+    barcode = _positions(names, table["barcode"].to_numpy())
+    missing = (barcode < 0) & (molecules.sum(axis=1) > 0)
+    if missing.any():
+        raise ValueError(
+            f"{int(missing.sum())} barcodes with a molecule of a BAM route are not barcodes of the "
+            "molecule file"
+        )
+    keep = barcode >= 0
+    decoy = table["is_source_decoy"].to_numpy() == "true"
+    for row, target in ((~decoy & keep, edits.molecules), (decoy & keep, edits.null)):
+        for r in range(len(EDIT_ROUTES)):
+            np.add.at(target[r], barcode[row], molecules[row, r])
+    cell_rows = np.flatnonzero(~decoy & keep)
+    source = _positions(names, table["source_barcode"].to_numpy()[cell_rows])
+    if (source < 0).any() or not is_cell[source].all():
+        raise ValueError("a source of the BAM routes is not a Cell Ranger cell of the molecule file")
+    parts = []
+    for r in range(len(EDIT_ROUTES)):
+        n = molecules[cell_rows, r]
+        has = n > 0
+        parts.append((barcode[cell_rows][has], source[has],
+                      np.full(int(has.sum()), len(ROUTES) + r, dtype=np.int64), n[has]))
+    edits.pairs = tuple(np.concatenate([p[i] for p in parts]) for i in range(4))
+    return edits
+
+
 # --- per barcode and per bin -----------------------------------------------------------------
 
 
-def summarise(n_barcodes, queries, best, best_null, traced, counted):
+def summarise(n_barcodes, queries, best, best_null, traced, counted, edits=None):
     """Per uncalled barcode: molecules, molecules by best relation, traced and null counts, the
     candidate sources, the leading source with its route, molecules and reads. `traced` is a list
     of trace-pair tuples (query position, cell barcode index, route code, cell reads) from every
-    route source; a molecule may appear under several. The null counts the counted routes."""
+    molecule-file route source; a molecule may appear under several. The null counts the counted
+    routes. `edits` (an Edits, or None) adds the BAM routes' molecules per barcode and source."""
     qb = queries.barcode.astype(np.int64)
     out = {"molecules": np.bincount(qb, minlength=n_barcodes)}
     for code in range(len(ROUTES)):
@@ -338,19 +431,32 @@ def summarise(n_barcodes, queries, best, best_null, traced, counted):
     traced_molecule = np.zeros(queries.key.size, dtype=bool)
     traced_molecule[q] = True
     out["traced"] = np.bincount(qb[traced_molecule], minlength=n_barcodes)
-    out["traced_molecule"] = traced_molecule
+    if edits is not None and edits.assessed:
+        # The two kinds are different molecules (see the module docstring); capped all the same.
+        out["traced"] = np.minimum(out["molecules"], out["traced"] + edits.molecules.sum(axis=0))
+        out["null"] = np.minimum(out["molecules"], out["null"] + edits.null.sum(axis=0))
 
-    # Distinct (molecule, source) pairs, then per (barcode, source): molecules, reads on each side.
+    # Distinct (molecule, source) pairs of the molecule file, each one molecule, then the BAM
+    # routes' (barcode, source, route) entries with their molecules; per (barcode, source):
+    # molecules, the reads each side gives the shared ones, molecules by route.
     pair = np.unique(q * np.int64(n_barcodes) + src, return_index=True)[1]
     q, src, route, src_reads = q[pair], src[pair], route[pair], src_reads[pair]
-    bar = qb[q]
+    bar, n = qb[q], np.ones(q.size, dtype=np.int64)
+    own, their = queries.reads[q].astype(np.int64), src_reads
+    if edits is not None and edits.assessed and edits.pairs[0].size:
+        e_bar, e_src, e_route, e_n = edits.pairs
+        zero = np.zeros(e_bar.size, dtype=np.int64)
+        bar, src, route = np.r_[bar, e_bar], np.r_[src, e_src], np.r_[route, e_route]
+        n, own, their = np.r_[n, e_n], np.r_[own, zero], np.r_[their, zero]
     bs = bar * np.int64(n_barcodes) + src
     keys, inverse = np.unique(bs, return_inverse=True)
-    n_mol = np.bincount(inverse)
-    own_reads = np.bincount(inverse, weights=queries.reads[q].astype(np.float64)).astype(np.int64)
-    their_reads = np.bincount(inverse, weights=src_reads.astype(np.float64)).astype(np.int64)
+    n_mol = np.bincount(inverse, weights=n.astype(np.float64)).astype(np.int64)
+    own_reads = np.bincount(inverse, weights=own.astype(np.float64)).astype(np.int64)
+    their_reads = np.bincount(inverse, weights=their.astype(np.float64)).astype(np.int64)
     route_counts = np.stack(
-        [np.bincount(inverse[route == r], minlength=keys.size) for r in range(len(ROUTES))]
+        [np.bincount(inverse[route == r], weights=n[route == r].astype(np.float64),
+                     minlength=keys.size).astype(np.int64)
+         for r in range(len(ALL_ROUTES))]
     )
     pb, ps = keys // n_barcodes, keys % n_barcodes
     out["n_sources"] = np.bincount(pb, minlength=n_barcodes)
@@ -366,13 +472,15 @@ def summarise(n_barcodes, queries, best, best_null, traced, counted):
         arr = np.zeros(n_barcodes, dtype=np.int64)
         arr[pb[lead]] = values[lead]
         out[name] = arr
+    # Capped as the barcode's traced molecules are (the two kinds of route are added).
+    out["source_molecules"] = np.minimum(out["source_molecules"], out["molecules"])
     lead_route = np.full(n_barcodes, -1, dtype=np.int64)
     lead_route[pb[lead]] = np.argmax(route_counts[:, lead], axis=0)
     out["source"], out["source_route"] = source, lead_route
     return out
 
 
-def droplet_frame(capture_id, summary, candidates, barcode_names, blocks, status):
+def droplet_frame(capture_id, summary, candidates, barcode_names, blocks, status, edits):
     """The per-barcode table's columns for the uncalled droplet candidates (barcode indexes)."""
     b = candidates
     has = summary["source"][b] >= 0
@@ -384,7 +492,10 @@ def droplet_frame(capture_id, summary, candidates, barcode_names, blocks, status
     def blocked(values):
         return values if blocks else pd.Series([pd.NA] * b.size, dtype="Int64")
 
-    routes = np.array(ROUTES + (ROUTE_NONE,), dtype=object)
+    def edited(values):
+        return values if edits.assessed else pd.Series([pd.NA] * b.size, dtype="Int64")
+
+    routes = np.array(ALL_ROUTES + (ROUTE_NONE,), dtype=object)
     return pd.DataFrame({
         "capture_id": capture_id,
         "barcode": barcode_names[b],
@@ -399,15 +510,20 @@ def droplet_frame(capture_id, summary, candidates, barcode_names, blocks, status
         "n_molecules_traced_null": summary["null"][b],
         "n_satellite_sources": summary["n_sources"][b],
         "source_barcode": np.where(has, barcode_names[src], None),
-        "satellite_route": routes[np.where(has, summary["source_route"][b], len(ROUTES))],
+        "satellite_route": routes[np.where(has, summary["source_route"][b], len(ALL_ROUTES))],
         "n_molecules_traced_to_source": where_has(summary["source_molecules"][b]),
         "n_reads_shared_in_satellite": where_has(summary["own_reads"][b]),
         "n_reads_shared_in_source": where_has(summary["their_reads"][b]),
+        "n_molecules_base_deleted": edited(edits.molecules[0][b]),
+        "n_molecules_base_inserted": edited(edits.molecules[1][b]),
+        "n_molecules_base_deleted_null": edited(edits.null[0][b]),
+        "n_molecules_base_inserted_null": edited(edits.null[1][b]),
+        "edit_routes_status": edits.status,
     })
 
 
 def bin_rows(capture_id, summary, queries, best, best_null, palindrome, uncalled_umis, umi_floor,
-             umi_length, blocks, status, counted):
+             umi_length, blocks, status, counted, edits):
     edges = [e for e in bin_lower_edges(umi_floor) if e > 0]
     uppers = [e - 1 for e in edges[1:]] + [None]
     qb = queries.barcode.astype(np.int64)
@@ -421,8 +537,11 @@ def bin_rows(capture_id, summary, queries, best, best_null, palindrome, uncalled
         mol_in = (umis_of_molecule >= lower) & ((umis_of_molecule <= upper) if upper is not None else True)
         n_b, n_m = int(in_bin.sum()), int(mol_in.sum())
         route = summary["source_route"][in_bin]
-        n_traced = int((mol_in & summary["traced_molecule"]).sum())
+        n_traced = int(traced[in_bin].sum())
         untraced_b = int((traced[in_bin] == 0).sum())
+
+        def edited(values):
+            return int(values[in_bin].sum()) if edits.assessed else None
         rows.append({
             "capture_id": capture_id,
             "umi_bin_lower": lower,
@@ -446,9 +565,16 @@ def bin_rows(capture_id, summary, queries, best, best_null, palindrome, uncalled
             "n_molecules_traced_in_bin": n_traced,
             "share_molecules_untraced_in_bin": (n_m - n_traced) / n_m if n_m else None,
             "n_molecules_null_searched_in_bin": int((mol_in & ~palindrome).sum()),
-            "n_molecules_traced_null_in_bin": int((mol_in & np.isin(best_null, counted)).sum()),
+            "n_molecules_traced_null_in_bin": int(summary["null"][in_bin].sum()),
             "satellite_umi_length": umi_length,
             "bin_block_relations_status": status,
+            "n_barcodes_route_base_deleted_in_bin": int((route == len(ROUTES)).sum()) if edits.assessed else None,
+            "n_barcodes_route_base_inserted_in_bin": int((route == len(ROUTES) + 1).sum()) if edits.assessed else None,
+            "n_molecules_base_deleted_in_bin": edited(edits.molecules[0]),
+            "n_molecules_base_inserted_in_bin": edited(edits.molecules[1]),
+            "n_molecules_base_deleted_null_in_bin": edited(edits.null[0]),
+            "n_molecules_base_inserted_null_in_bin": edited(edits.null[1]),
+            "bin_edit_routes_status": edits.status,
         })
     return rows
 
@@ -458,7 +584,11 @@ def _frame(rows, table, dictionary):
 
 
 def main(molecule_info, cell_barcodes, droplets_path, bins_path, capture_id, umi_floor,
-         chunk_molecules=CHUNK_MOLECULES):
+         chunk_molecules=CHUNK_MOLECULES, edit_pairs=None, edit_capture=None,
+         edit_status=STATUS_NOT_ASSESSED):
+    """Write the two satellite tables. edit_pairs and edit_capture: the BAM pass's
+    droplet_pairs.preprocessing.satellite_edits and captures.preprocessing.satellite_edits, or None
+    when the run has none, and edit_status the word edit_routes_status then takes."""
     dictionary = read_dictionary()
     mf = MoleculeFile(str(molecule_info))
     try:
@@ -484,24 +614,32 @@ def main(molecule_info, cell_barcodes, droplets_path, bins_path, capture_id, umi
         second.close()
     del wanted
     names = np.char.add(np.char.decode(mf.barcodes, "ascii"), f"-{group}")
+    if edit_pairs is not None and edit_capture is not None:
+        edits = read_edits(edit_pairs, edit_capture, names, is_cell)
+    else:
+        edits = Edits(edit_status, names.size)
     best, best_null, palindrome, traced_pairs = trace_by_molecule_file(
         queries, cells, codes, width, blocks, mf.umi_length, counted, chunk_molecules
     )
-    summary = summarise(mf.barcodes.size, queries, best, best_null, [traced_pairs], counted)
+    summary = summarise(mf.barcodes.size, queries, best, best_null, [traced_pairs], counted, edits)
     uncalled_umis = summary["molecules"]  # Gene Expression UMIs of each uncalled barcode
     candidates = np.flatnonzero((uncalled_umis >= int(umi_floor)) & ~is_cell)
-    frame = droplet_frame(capture_id, summary, candidates, names, blocks, status)
+    frame = droplet_frame(capture_id, summary, candidates, names, blocks, status, edits)
     n_rows = write_table(frame, droplets_path, TABLE_DROPLETS, dictionary)
     brows = bin_rows(capture_id, summary, queries, best, best_null, palindrome, uncalled_umis,
-                     int(umi_floor), mf.umi_length, blocks, status, counted)
+                     int(umi_floor), mf.umi_length, blocks, status, counted, edits)
     write_table(_frame(brows, TABLE_BINS, dictionary), bins_path, TABLE_BINS, dictionary)
     logging.info(
         "%s: whitelist %s (block relations %s), UMI length %d; %d molecules of called cells, %d of "
-        "uncalled barcodes, %d cell molecules joined; %d traced, %d under the null (%d palindromic "
-        "UMIs left out); %d uncalled droplet candidates, %d with a source",
+        "uncalled barcodes, %d cell molecules joined; %d traced by the molecule file, %d under its "
+        "null (%d palindromic UMIs left out); edit routes %s: %d and %d molecules deleted and "
+        "inserted, %d and %d under the decoy null; %d traced in all, %d under the nulls; %d uncalled "
+        "droplet candidates, %d with a source",
         capture_id, whitelist or "unrecorded", status, mf.umi_length, n_cell_molecules,
-        queries.key.size, cells[0].size, int(summary["traced_molecule"].sum()),
-        int(np.isin(best_null, counted).sum()), int(palindrome.sum()), n_rows,
+        queries.key.size, cells[0].size, int(np.unique(traced_pairs[0]).size),
+        int(np.isin(best_null, counted).sum()), int(palindrome.sum()), edits.status,
+        int(edits.molecules[0].sum()), int(edits.molecules[1].sum()), int(edits.null[0].sum()),
+        int(edits.null[1].sum()), int(summary["traced"].sum()), int(summary["null"].sum()), n_rows,
         int((summary["source"][candidates] >= 0).sum()),
     )
 
@@ -517,4 +655,7 @@ if "snakemake" in globals():
         bins_path=snakemake.output.bins,
         capture_id=snakemake.wildcards.capture,
         umi_floor=snakemake.params.umi_floor,
+        edit_pairs=snakemake.input.get("edit_pairs"),
+        edit_capture=snakemake.input.get("edit_capture"),
+        edit_status=snakemake.params.edit_status,
     )

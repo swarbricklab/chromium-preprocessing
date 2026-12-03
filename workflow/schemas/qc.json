@@ -211,6 +211,17 @@
                     }
                   },
                   "additionalProperties": false
+                },
+                "satellite-edits": {
+                  "type": "object",
+                  "description": "The satellite-edit accumulator.",
+                  "properties": {
+                    "enabled": {
+                      "description": "Find reads outside the called cells whose raw barcode is a called cell's barcode with one base deleted or inserted, with the UMI base that marks each edit, and the same against decoy barcodes as a null (only when bam-pass.enabled is true; 3' and 5' libraries only). The satellite tables then trace those molecules too. false leaves the accumulator and its three tables out, and the satellite tables say not_assessed for these routes.",
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false

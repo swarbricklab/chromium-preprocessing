@@ -928,6 +928,7 @@ and digest.
 | Reads per read class over each capture | `summary/read_classes.preprocessing.tsv` |
 | The FASTQ set per capture: files by format and the read counts | `summary/captures.preprocessing.fastq.tsv` |
 | Satellite barcodes and their molecules per UMI bin | `summary/umi_bins.preprocessing.satellites.tsv` |
+| Reads of satellite edits per capture, for the cells and the decoys | `summary/captures.preprocessing.satellite_edits.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
@@ -1184,6 +1185,70 @@ barcode's codes, and each class column is summed from the codes at the end. Read
 cost: with this accumulator on, the pass reads all of a record's tags at once.
 `params.qc.bam-pass.read-classes.enabled: false` leaves the accumulator and its two tables out.
 
+#### Satellites of an edited bead oligo (`params.qc.bam-pass.satellite-edits`)
+
+A bead's barcode oligo can be made with one base missing or one base extra (a bead synthesis error,
+in the Drop-seq tools' words, seen here under a second barcode). Read 1 then reads the cell's
+barcode with that edit, and the UMI and the oligo after it move by one base. Take a cell
+`ACGTTGCAACGTTGCA` with UMI `CAGTCAGTCAGT` on a 3' bead, where the poly(dT) follows the UMI:
+
+| Oligo | Raw barcode (`CR`) | Raw UMI (`UR`) | Marker |
+|-------|--------------------|----------------|--------|
+| as designed | `ACGTTGCAACGTTGCA` | `CAGTCAGTCAGT` | |
+| 5th base (T) missing | `ACGTGCAACGTTGCAC` | `AGTCAGTCAGTT` | the UMI ends in the first T of the poly(dT) |
+| G inserted before the 5th base | `ACGTGTGCAACGTTGC` | `ACAGTCAGTCAG` | the UMI starts with the cell's last base (A) |
+
+The deletion's marker, a T at the UMI's last base, is the signature by which the Drop-seq tools find
+a bead synthesis error.
+
+Cell Ranger corrects such a raw barcode to another whitelist barcode one substitution away, or to
+none, so the cell's molecules land under another barcode, or are dropped, with UMIs the cell does not
+hold. The molecule file cannot show them; the raw barcode of each read can. The accumulator
+`satellite_edits` examines the reads of Gene Expression read groups outside the called cells: reads
+whose `CB` is not a Cell Ranger cell (in an uncalled barcode) and reads with no `CB` (dropped). The
+called cells' reads, most of the BAM, are not examined. Before the chunks start it builds every
+one-base deletion and insertion of each cell's barcode (at the 1st to 15th base; an edit of the last
+base is a substitution), less those one substitution from any cell, which are a cell's reads with a
+substitution. A read's raw barcode takes the first class it meets: inserted with the marker, deleted
+with the marker, deleted without, inserted without. Chance gives a marker about one time in four, so
+only the two marked classes are routes; the unmarked ones are counted beside them. A read whose raw
+barcode equals its `CB` (exact) is read from a bead with that whitelist barcode, and the whitelist
+holds barcodes one deletion or insertion apart by design, so a bead of the capture can carry a cell's
+edited barcode by chance: exact reads are counted apart, with their decoy count, and are not a route.
+Among exact reads the cells' marked edits were 0.7 to 2.1 times the decoys' in the captures
+measured, against 6.7 to 35 times among corrected reads.
+The routes are the corrected reads (`CB` differs from the raw barcode) and the dropped ones.
+
+The null is the same search against decoys: as many barcodes as Cell Ranger cells, taken from the raw
+matrix's barcodes that are neither a cell nor a droplet candidate, those whose SHA-256 digest of
+`<decoy_seed>:<barcode>` is smallest (seed 1, listed in the run record), so anyone can recompute them.
+They are beads of the same whitelist and capture that hold no cell, so the null is what a bead that
+holds no cell gives, chance and its own shifted reads together. A decoy's own reads are left out of
+the null, as the cells' reads are left out of the search. It writes three tables:
+
+- `summary/qc/<capture>/droplet_pairs.preprocessing.satellite_edits.tsv.gz`: one row per uncalled
+  barcode and source (a cell, or a decoy, `is_source_decoy`) with at least one marked read: reads and
+  molecules (the read Cell Ranger counted, `xf` bit 8) of each route. Most rows are of barcodes under
+  the UMI floor, with no row in the droplet table.
+- `summary/qc/<capture>/droplets.preprocessing.satellite_edits.tsv.gz`: one row per Cell Ranger cell:
+  its reads, the dropped reads that are its barcode with one base deleted or inserted (reads the cell
+  lost), their share of the two together, and the molecules of uncalled barcodes traced to it.
+- `summary/qc/<capture>/captures.preprocessing.satellite_edits.tsv`, also in the cohort copy: the
+  reads examined, and for the cells and the decoys the reads of each class in uncalled barcodes and
+  among dropped reads, with the molecules of the two routes.
+
+The markers rest on the bead design: the barcode, the UMI, then an oligo whose first base is T (the
+poly(dT) of a 3' bead, the template-switch oligo of a 5' one). A capture whose Gene Expression
+chemistry name (in the capture table) starts with neither `SC3P` nor `SC5P`, or whose cells' barcodes
+are not 16 bases, gets `satellite_edits_status` `precondition_not_met`, no row in the other two
+tables, and its reads are not examined. A barcode that two or more cells give in one class counts for the cell first
+in C order (`n_bam_reads_base_edit_ambiguous` counts such reads). An oligo with two bases changed, or
+a deletion and a substitution, is not searched.
+
+`qc_satellites` reads the first and the last table and adds the two routes, `base_deleted` and
+`base_inserted`, to its satellite tables (below). `params.qc.bam-pass.satellite-edits.enabled:
+false` leaves the accumulator and its three tables out.
+
 ### FASTQ set
 
 Cell Ranger decides a FASTQ file's type from its first bytes, not its name, so a plain-text file named
@@ -1304,11 +1369,25 @@ It writes two tables per capture:
 No cut point is set and no barcode is removed. `source_barcode` names a source as soon as one molecule
 traces; `share_molecules_traced` and the null say how much of the barcode that is.
 
+A bead oligo with one base deleted or inserted shifts the UMI as well as the barcode, so its
+molecules carry UMIs the source does not hold, and the molecule file cannot trace them. When the BAM
+pass writes its satellite-edit tables (above), the rule reads them and adds two routes:
+`base_deleted` and `base_inserted`, the molecules of the barcode whose raw barcode is a cell's barcode
+with that edit and the UMI marker, with the decoy null (what a bead that holds no cell gives, chance
+and its own shifted reads together) as their null level. They enter
+`n_molecules_traced`, `n_molecules_traced_null` (with the reversed-UMI null), the candidate sources,
+`source_barcode`, `satellite_route` (on a tie between routes, the first of `two_substitutions`,
+`second_block`, `base_deleted`, `base_inserted`) and the bins, with columns of their own in both
+tables. The two kinds are added and not joined molecule by molecule, because a shared molecule keeps
+the cell's UMI and a molecule of an edited oligo carries a shifted one; each sum is capped at the
+barcode's molecules. `n_reads_shared_in_satellite` and `n_reads_shared_in_source` count shared
+molecules only. Without those tables `edit_routes_status` says why: `not_assessed` (the pass or the
+accumulator is off), `bam_not_produced` (`create-bam: false`) or the accumulator's own status, such as
+`precondition_not_met` for another chemistry. The rule then depends on the pass, the costliest job: a new
+pass re-runs it, while nothing it writes is an input of the pass.
+
 What the molecule file cannot show:
 
-- A bead oligo with one base deleted or inserted shifts the UMI as well as the barcode, so its
-  molecules carry another UMI than the source's. Those satellites are found only from the raw barcode
-  and UMI of each read in the BAM, which this rule does not read.
 - Cell Ranger corrects a barcode one substitution from a cell to the cell, so a satellite barcode
   one substitution away is not a separate barcode.
 - The relations use the barcode sequences only. A pair of cells whose barcodes relate by chance is

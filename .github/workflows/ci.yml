@@ -65,6 +65,7 @@ jobs:
           python .tests/unit/test_qc_bam_run_split.py
           python .tests/unit/test_qc_bam_short_cdna.py
           python .tests/unit/test_qc_bam_read_classes.py
+          python .tests/unit/test_qc_bam_satellite_edits.py
           python .tests/unit/test_qc_fastq_set.py
           python .tests/unit/test_qc_satellites.py
           python .tests/unit/test_qc_settings.py

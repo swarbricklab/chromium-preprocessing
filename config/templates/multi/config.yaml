@@ -124,3 +124,5 @@ params:
   #     read-classes:
   #       enabled: true         # reads per read class (workflow/schemas/qc_read_classes.tsv); the pass's largest cost
   #       putative-optical-duplicates: false  # count the class putative_optical_duplicate (reads per fragment and tile)
+  #     satellite-edits:
+  #       enabled: true         # reads whose raw barcode is a called cell's with one base deleted or inserted (3' and 5')

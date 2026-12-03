@@ -192,7 +192,8 @@ class ReadView:
     barcode (CB), read_group (RG), library_type, is_gene_expression, flowcell; mismatches (nM, 0 when
     absent); extra_flags (xf, Cell Ranger's per-read flags, 0 when absent); gene (GX, the gene IDs
     Cell Ranger assigned, separated by ";" when several, None when absent); umi (UB, the corrected
-    UMI, None when absent); aligned_bases (sequence less soft-clipped bases); soft_clips ((5' end,
+    UMI, None when absent); raw_barcode (CR) and raw_umi (UR), the barcode and UMI as read, None when
+    absent; aligned_bases (sequence less soft-clipped bases); soft_clips ((5' end,
     3' end) of the read, from the CIGAR and the strand); tso_bases (ts: the template-switch oligo
     bases Cell Ranger trimmed, 0 when absent); trimmed_bases ((ts, pa): the template-switch oligo
     and poly-A bases Cell Ranger trimmed, 0 when absent); tag(name) for any other tag; tags (every
@@ -300,6 +301,20 @@ class ReadView:
             return None
 
     @functools.cached_property
+    def raw_barcode(self):
+        try:
+            return self.record.get_tag("CR")
+        except KeyError:
+            return None
+
+    @functools.cached_property
+    def raw_umi(self):
+        try:
+            return self.record.get_tag("UR")
+        except KeyError:
+            return None
+
+    @functools.cached_property
     def aligned_bases(self):
         return self.record.query_alignment_length
 
@@ -402,6 +417,14 @@ class TagDictView(ReadView):
     @functools.cached_property
     def umi(self):
         return self.tags.get("UB")
+
+    @functools.cached_property
+    def raw_barcode(self):
+        return self.tags.get("CR")
+
+    @functools.cached_property
+    def raw_umi(self):
+        return self.tags.get("UR")
 
     @functools.cached_property
     def tso_bases(self):
