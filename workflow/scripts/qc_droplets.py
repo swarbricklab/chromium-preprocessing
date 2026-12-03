@@ -23,15 +23,31 @@ How the script is built, for a change that adds columns:
      with its columns added to the column dictionary; build_table() puts the columns in the
      dictionary's order.
   3. write_table() in qc_io.py checks the table against the dictionary and writes it.
+
+Gene shares and sex markers. The settings (Capture.settings) name a Python regular expression per
+gene set (GENE_SETS), the number of most abundant genes for the complexity share, and the sex
+typing's markers: one X-inactivation gene and a list of chrY genes. A gene set holds every Gene
+Expression feature whose name the pattern matches with re.search. A marker is the first feature with
+exactly its name, as the sex typing counts it (it makes repeated names unique and keeps the first
+one as the name). Column names are fixed whatever the settings. load_capture() resolves the sets
+and markers against the raw matrix's feature list before the molecule pass (Capture.selection): a
+gene set that matches no feature, an absent X marker or a list of chrY markers none of which is
+present stops the rule there, so a zero is never written for a set that the reference does not hold.
+A chrY marker absent while others are present, and a marker name held by more than one feature, are
+logged once. Each marker gene's count goes to a sibling table,
+droplets.preprocessing.sex_markers.tsv.gz, keyed (capture_id, barcode, gene_id), with a row only for
+a droplet candidate and marker gene with at least one UMI (build_sex_marker_table).
 """
 
 import collections
 import logging
+import re
 
 import numpy as np
 import pandas as pd
 
 from qc_io import (
+    GENE_EXPRESSION,
     STATUS_ASSESSED,
     STATUS_PREDEMUX_NOT_RUN,
     gex_umis_per_barcode,
@@ -43,17 +59,37 @@ from qc_io import (
 )
 
 TABLE = "droplets.preprocessing"
+SEX_MARKER_TABLE = "droplets.preprocessing.sex_markers"
 # Molecules summed per step of the molecule pass, to bound the temporary arrays.
 CHUNK = 1 << 25
+# The gene sets of the droplet table: the settings key of each and the word its columns carry
+# (n_umi_<word>, share_umi_<word>). The patterns are settings; the sets and columns are fixed.
+GENE_SETS = {
+    "mitochondrial": "mitochondrial",
+    "ribosomal-protein": "ribosomal_protein",
+    "haemoglobin": "haemoglobin",
+    "malat1": "malat1",
+}
+# The two marker sets of the sex marker table (its sex_marker_set column).
+X_MARKER = "x_marker"
+CHRY_MARKER = "chry_marker"
 
 # Sums over the Gene Expression molecules of each barcode, aligned to a barcode list.
 MoleculeSums = collections.namedtuple(
     "MoleculeSums", "n_umi n_reads n_one_read n_non_transcriptomic"
 )
 
+# The gene sets and sex markers resolved against one capture's features (load_capture):
+# gene_set_masks {settings key: boolean array over the Gene Expression features}; markers, a
+# DataFrame of the marker features (sex_marker_features); marker_counts, their UMIs per table row
+# (rows by markers), computed once for the droplet table and the sex marker table.
+Selection = collections.namedtuple("Selection", "gene_set_masks markers marker_counts")
+
 Capture = collections.namedtuple(
     "Capture",
-    "capture_id barcodes matrix gex_umis molecule_sums is_cell is_predemux umi_floor rows",
+    "capture_id barcodes matrix gex_umis molecule_sums is_cell is_predemux umi_floor rows settings "
+    "selection",
+    defaults=(None, None),
 )
 Capture.__doc__ = """One capture's inputs, each read once.
 
@@ -61,7 +97,9 @@ capture_id: the capture; barcodes: every barcode of the raw matrix, in file orde
 matrix's Gene Expression part (qc_io.GexMatrix); gex_umis: Gene Expression UMIs per raw-matrix barcode;
 molecule_sums: MoleculeSums aligned to barcodes; is_cell: Cell Ranger cell, per raw-matrix barcode;
 is_predemux: kept by predemux, per raw-matrix barcode, or None when predemux is off; umi_floor: the
-UMI floor; rows: positions in the raw matrix of the table's rows (the droplet candidates).
+UMI floor; rows: positions in the raw matrix of the table's rows (the droplet candidates); settings:
+the rule's settings that change values (check_settings), or None; selection: the gene sets and sex
+markers resolved against the capture's features (Selection), or None without settings.
 """
 
 
@@ -178,14 +216,73 @@ def membership(raw_index, listed, what):
     return is_listed
 
 
-def load_capture(capture_id, molecule_info, raw_matrix, cell_barcodes, predemux_barcodes, umi_floor):
+def check_settings(settings):
+    """The settings of the gene shares and sex markers, checked: {"gene_sets": {key: pattern} with
+    exactly the keys of GENE_SETS, "top_genes": int >= 1, "sex_markers": {"x_marker": name,
+    "chry_markers": [names]}}. Repeated chrY markers count once."""
+    if settings is None:
+        raise ValueError("the gene shares and sex markers need settings (check_settings)")
+    gene_sets = dict(settings["gene_sets"])
+    if set(gene_sets) != set(GENE_SETS):
+        raise ValueError(f"gene sets {sorted(gene_sets)} differ from {sorted(GENE_SETS)}")
+    for key, pattern in gene_sets.items():
+        try:
+            re.compile(pattern)
+        except re.error as err:
+            raise ValueError(f"gene set {key}: {pattern!r} is not a regular expression: {err}")
+    top_genes = int(settings["top_genes"])
+    if top_genes < 1:
+        raise ValueError(f"top_genes must be at least 1, got {top_genes}")
+    x_marker = settings["sex_markers"]["x_marker"]
+    chry = settings["sex_markers"]["chry_markers"]
+    if isinstance(chry, str):
+        chry = chry.split(",")
+    if not isinstance(x_marker, str) or not isinstance(chry, (list, tuple)) or not all(
+        isinstance(m, str) for m in chry
+    ):
+        raise ValueError(
+            "the sex markers are an X marker name and a list (or comma-separated text) of chrY names"
+        )
+    x_marker = x_marker.strip()
+    chry = [m for m in dict.fromkeys(m.strip() for m in chry) if m]
+    if not x_marker or not chry:
+        raise ValueError("the sex markers need an X marker and at least one chrY marker")
+    if x_marker in chry:
+        raise ValueError(f"the X marker {x_marker} is also listed as a chrY marker")
+    return {
+        "gene_sets": gene_sets,
+        "top_genes": top_genes,
+        "sex_markers": {"x_marker": x_marker, "chry_markers": chry},
+    }
+
+
+def load_capture(
+    capture_id,
+    molecule_info,
+    raw_matrix,
+    cell_barcodes,
+    predemux_barcodes,
+    umi_floor,
+    settings=None,
+):
     """Read one capture's inputs once and fix the table's rows. predemux_barcodes is None when
-    predemux is off."""
+    predemux is off. settings are those of the gene shares and sex markers (check_settings); the
+    columns that need them cannot be built without them. With settings, the gene sets and markers
+    are resolved against the raw matrix's feature list first, so a set or marker the reference lacks
+    stops the rule before the molecule pass."""
     umi_floor = int(umi_floor)
     if umi_floor < 1:
         raise ValueError(f"the UMI floor must be at least 1, got {umi_floor}")
+    gene_set_masks = markers = None
+    if settings is not None:
+        settings = check_settings(settings)
+        features = read_gex_features(raw_matrix)
+        gene_set_masks = resolve_gene_sets(features, settings["gene_sets"])
+        markers = sex_marker_features(features, settings["sex_markers"])
     molecule_barcodes, sums = molecule_pass(molecule_info)
     matrix = read_gex_matrix(raw_matrix)
+    if settings is not None and not matrix.features["gene_id"].equals(features["gene_id"]):
+        raise ValueError(f"{raw_matrix}: the feature list changed between two reads")
     barcodes = matrix.barcodes
     raw_index = pd.Index(barcodes)
     if not raw_index.is_unique:
@@ -200,6 +297,14 @@ def load_capture(capture_id, molecule_info, raw_matrix, cell_barcodes, predemux_
     in_domain = (gex_umis >= umi_floor) | is_cell
     if is_predemux is not None:
         in_domain |= is_predemux
+    rows = np.flatnonzero(in_domain)
+    selection = None
+    if settings is not None:
+        selection = Selection(
+            gene_set_masks=gene_set_masks,
+            markers=markers,
+            marker_counts=marker_umis(matrix, markers, rows),
+        )
     return Capture(
         capture_id=capture_id,
         barcodes=barcodes,
@@ -209,8 +314,25 @@ def load_capture(capture_id, molecule_info, raw_matrix, cell_barcodes, predemux_
         is_cell=is_cell,
         is_predemux=is_predemux,
         umi_floor=umi_floor,
-        rows=np.flatnonzero(in_domain),
+        rows=rows,
+        settings=settings,
+        selection=selection,
     )
+
+
+def read_gex_features(path):
+    """The Gene Expression features of a 10x feature-barcode matrix (.h5), in file order, as a
+    DataFrame with gene_id and gene_name: the rows of qc_io.read_gex_matrix's features, read without
+    the counts."""
+    import h5py
+
+    with h5py.File(path, "r") as handle:
+        group = handle["matrix/features"]
+        feature_type = np.char.decode(group["feature_type"][:], "utf-8")
+        gene_id = np.char.decode(group["id"][:], "utf-8")
+        gene_name = np.char.decode(group["name"][:], "utf-8")
+    keep = feature_type == GENE_EXPRESSION
+    return pd.DataFrame({"gene_id": gene_id[keep], "gene_name": gene_name[keep]})
 
 
 # --- column groups ---------------------------------------------------------------------------
@@ -294,6 +416,159 @@ def add_membership_columns(capture):
     }
 
 
+def _selection(capture):
+    if capture.selection is None:
+        raise ValueError("the gene shares and sex markers need settings (load_capture(settings=))")
+    return capture.selection
+
+
+def gene_set_features(gene_names, pattern):
+    """True for each feature whose name `pattern` matches by Python's re.search: anywhere in the
+    name unless the pattern is anchored, and case-sensitive."""
+    compiled = re.compile(pattern)
+    return np.fromiter(
+        (compiled.search(str(name)) is not None for name in gene_names),
+        dtype=bool,
+        count=len(gene_names),
+    )
+
+
+def resolve_gene_sets(features, gene_sets):
+    """{settings key: boolean array over the features} for each gene set, in settings order. Logs
+    each set's features, and stops when a pattern matches no feature."""
+    names = features["gene_name"].to_numpy()
+    masks = {}
+    for key, pattern in gene_sets.items():
+        mask = gene_set_features(names, pattern)
+        if not mask.any():
+            raise ValueError(
+                f"the gene set {key} ({pattern!r}) matches no Gene Expression feature of the raw "
+                f"matrix; set params.qc.reference.gene-sets.{key} for this reference"
+            )
+        logging.info(
+            "gene set %s (%r): %d features: %s", key, pattern, int(mask.sum()), " ".join(names[mask])
+        )
+        masks[key] = mask
+    return masks
+
+
+def umis_on_features(matrix, masks):
+    """Gene Expression UMIs of every raw-matrix barcode on each of several feature sets, as an int64
+    array of barcodes by sets. masks: boolean arrays over the matrix's features, one per set. A
+    feature in two sets counts in both."""
+    indicator = np.column_stack([np.asarray(m, dtype=np.int64) for m in masks])
+    return np.asarray(matrix.counts.T @ indicator, dtype=np.int64)
+
+
+def umis_in_top_genes(counts, columns, n_top, totals):
+    """UMIs in the n_top genes with the most UMIs, for each of `columns` (barcodes) of a CSC matrix
+    of genes by barcodes. totals: the UMIs of each of those barcodes. The sum of the n_top largest
+    counts is the same whichever of several genes tied at the n_top-th count is taken, so it does
+    not depend on gene order; a barcode with n_top genes or fewer gives all its UMIs."""
+    indptr, data = counts.indptr, counts.data
+    starts, ends = indptr[columns], indptr[np.asarray(columns) + 1]
+    out = np.asarray(totals, dtype=np.int64).copy()
+    for i in np.flatnonzero(ends - starts > n_top):
+        values = data[starts[i] : ends[i]]
+        cut = len(values) - n_top
+        out[i] = int(np.partition(values, cut)[cut:].sum(dtype=np.int64))
+    return out
+
+
+def sex_marker_features(features, sex_markers):
+    """The sex typing's marker genes among the Gene Expression features, as a DataFrame with the
+    feature's position, gene_id, gene_name and sex_marker_set (X_MARKER or CHRY_MARKER), the X
+    marker first and the chrY markers in settings order. A marker is the first feature with exactly
+    its name, as the sex typing counts it. Stops when the X marker or every chrY marker is absent.
+    Logs once a chrY marker that is absent while others are present, and a marker name that more
+    than one feature holds."""
+    names = features["gene_name"].to_numpy()
+    rows = []
+    absent = []
+    repeated = []
+    for marker_set, markers in (
+        (X_MARKER, [sex_markers["x_marker"]]),
+        (CHRY_MARKER, sex_markers["chry_markers"]),
+    ):
+        found = 0
+        for marker in markers:
+            positions = np.flatnonzero(names == marker)
+            if not len(positions):
+                absent.append(marker)
+                continue
+            if len(positions) > 1:
+                repeated.append(f"{marker} ({len(positions)} features)")
+            rows.append((int(positions[0]), marker_set))
+            found += 1
+        if not found:
+            raise ValueError(
+                f"no {marker_set} gene ({', '.join(markers)}) is a Gene Expression feature of the "
+                "raw matrix; set params.predemux.sex.xist-gene and chrY-markers for this reference"
+            )
+    if absent:
+        logging.warning("sex markers absent from the reference and not counted: %s", ", ".join(absent))
+    if repeated:
+        logging.warning(
+            "sex marker names held by more than one feature; only the first is counted, as the sex "
+            "typing does: %s",
+            ", ".join(repeated),
+        )
+    positions = [p for p, _ in rows]
+    return pd.DataFrame(
+        {
+            "position": positions,
+            "gene_id": features["gene_id"].to_numpy()[positions],
+            "gene_name": names[positions],
+            "sex_marker_set": [s for _, s in rows],
+        }
+    )
+
+
+def marker_umis(matrix, markers, rows):
+    """UMIs of each marker feature (sex_marker_features) per table row, as rows by markers."""
+    n_features = matrix.counts.shape[0]
+    masks = []
+    for position in markers["position"]:
+        mask = np.zeros(n_features, dtype=bool)
+        mask[position] = True
+        masks.append(mask)
+    return umis_on_features(matrix, masks)[rows]
+
+
+def add_gene_set_columns(capture):
+    """UMIs on each gene set and their share of the barcode's Gene Expression UMIs."""
+    masks = _selection(capture).gene_set_masks
+    sums = umis_on_features(capture.matrix, list(masks.values()))[capture.rows]
+    umis = capture.gex_umis[capture.rows]
+    columns = {}
+    for j, key in enumerate(masks):
+        word = GENE_SETS[key]
+        columns[f"n_umi_{word}"] = sums[:, j]
+        columns[f"share_umi_{word}"] = _share(sums[:, j], umis)
+    return columns
+
+
+def add_top_genes_columns(capture):
+    """The share of the barcode's Gene Expression UMIs in its most abundant genes."""
+    _selection(capture)
+    rows = capture.rows
+    umis = capture.gex_umis[rows]
+    top = umis_in_top_genes(capture.matrix.counts, rows, capture.settings["top_genes"], umis)
+    return {"share_umi_top_genes": _share(top, umis)}
+
+
+def add_sex_marker_columns(capture):
+    """UMIs on the X marker, UMIs summed over the chrY markers, and chrY marker genes detected."""
+    selection = _selection(capture)
+    counts = selection.marker_counts
+    is_x = (selection.markers["sex_marker_set"] == X_MARKER).to_numpy()
+    return {
+        "n_umi_x_marker": counts[:, is_x].sum(axis=1),
+        "n_umi_chry_markers": counts[:, ~is_x].sum(axis=1),
+        "n_chry_markers_detected": (counts[:, ~is_x] > 0).sum(axis=1).astype(np.int64),
+    }
+
+
 # A new group of columns appends its add_<group>_columns function here.
 COLUMN_GROUPS = [
     add_key_columns,
@@ -301,6 +576,9 @@ COLUMN_GROUPS = [
     add_molecule_columns,
     add_rank_columns,
     add_membership_columns,
+    add_gene_set_columns,
+    add_top_genes_columns,
+    add_sex_marker_columns,
 ]
 
 
@@ -323,14 +601,64 @@ def build_table(capture, dictionary=None):
     return table[order]
 
 
+def build_sex_marker_table(capture, dictionary=None):
+    """The sex marker table of one capture: one row per droplet candidate and marker gene with at
+    least one UMI, so a candidate without a row for a marker gene of the reference has 0 UMIs on it."""
+    selection = _selection(capture)
+    markers, counts = selection.markers, selection.marker_counts
+    row, marker = np.nonzero(counts)
+    table = pd.DataFrame(
+        {
+            "capture_id": capture.capture_id,
+            "barcode": capture.barcodes[capture.rows][row],
+            "gene_id": markers["gene_id"].to_numpy()[marker],
+            "sex_marker_gene_name": markers["gene_name"].to_numpy()[marker],
+            "sex_marker_set": markers["sex_marker_set"].to_numpy()[marker],
+            "n_umi_on_sex_marker": counts[row, marker],
+        },
+        index=pd.RangeIndex(len(row)),
+    )
+    dictionary = read_dictionary() if dictionary is None else dictionary
+    order = [c.column for c in dictionary[SEX_MARKER_TABLE]]
+    if set(order) != set(table.columns):
+        raise ValueError(
+            f"columns built {sorted(table.columns)} differ from the dictionary's {sorted(order)}"
+        )
+    return table[order]
+
+
 def main(
-    molecule_info, raw_matrix, cell_barcodes, predemux_barcodes, output, capture_id, umi_floor
+    molecule_info,
+    raw_matrix,
+    cell_barcodes,
+    predemux_barcodes,
+    output,
+    capture_id,
+    umi_floor,
+    settings=None,
+    sex_markers_output=None,
 ):
     capture = load_capture(
-        capture_id, molecule_info, raw_matrix, cell_barcodes, predemux_barcodes, umi_floor
+        capture_id,
+        molecule_info,
+        raw_matrix,
+        cell_barcodes,
+        predemux_barcodes,
+        umi_floor,
+        settings,
     )
     table = build_table(capture)
     n_rows = write_table(table, output, TABLE)
+    if sex_markers_output is not None:
+        n_marker_rows = write_table(
+            build_sex_marker_table(capture), sex_markers_output, SEX_MARKER_TABLE
+        )
+        logging.info(
+            "%s: %d barcode and sex marker pairs with a UMI written to %s",
+            capture_id,
+            n_marker_rows,
+            sex_markers_output,
+        )
     at_floor = capture.gex_umis >= capture.umi_floor
     logging.info(
         "%s: %d raw-matrix barcodes, %d with a Gene Expression UMI; Gene Expression UMIs agree "
@@ -374,4 +702,10 @@ if "snakemake" in globals():
         output=snakemake.output.table,
         capture_id=snakemake.wildcards.capture,
         umi_floor=snakemake.params.umi_floor,
+        settings={
+            "gene_sets": dict(snakemake.params.gene_sets),
+            "top_genes": snakemake.params.top_genes,
+            "sex_markers": dict(snakemake.params.sex_markers),
+        },
+        sex_markers_output=snakemake.output.sex_markers,
     )

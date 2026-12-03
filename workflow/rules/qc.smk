@@ -11,10 +11,10 @@
 #     the same checks on files.
 #   - A rule reads kept outputs only, through qc_input(), which declares an input only when this
 #     run's mode and settings produce it. A rule never reads tmp/<capture>, never adds an output to
-#     an existing rule, and runs in an env file of its own (workflow/envs/qc.yaml or another new
-#     one), never in an existing env. So turning 'qc' on for a finished run adds its own jobs to
-#     the plan and no Cell Ranger, restructure or predemux job that the run would not plan
-#     without it.
+#     a Cell Ranger, restructure or predemux rule, and runs in an env file of its own
+#     (workflow/envs/qc.yaml or another new one), never in an existing env. So turning 'qc' on for
+#     a finished run adds its own jobs to the plan and no Cell Ranger, restructure or predemux job
+#     that the run would not plan without it.
 #   - Count and ordinary multi are supported. HTO and OCM are not: qc_targets() returns nothing
 #     for them.
 #
@@ -35,6 +35,7 @@
 
 import collections
 import csv
+import re
 
 from snakemake.exceptions import WorkflowError
 
@@ -56,6 +57,18 @@ QC_DEFAULTS = {
         "input-digests": "",
     },
     "reference": {
+        # Gene sets of the droplet table: one Python regular expression per set, matched with
+        # re.search against each Gene Expression feature's name. The column names are fixed; only
+        # the patterns are settings, and a set left out keeps its default. The defaults are for human
+        # references (on GRCh38-2020-A: the 13 chrM genes, 87 RPL and RPS genes, 10 haemoglobin
+        # genes, MALAT1). The mitochondrial pattern is apart from params.predemux.mito-pattern,
+        # which R reads for the filter.
+        "gene-sets": {
+            "mitochondrial": "^MT-",
+            "ribosomal-protein": r"^RP[LS](\d+[ALXY]*\d*|P\d|A)$",
+            "haemoglobin": r"^HB[ABDEGMQZ]\d*$",
+            "malat1": "^MALAT1$",
+        },
         "mitochondrial-contigs": ["chrM", "MT"],
         "rdna-contigs": ["GL000220.1", "KI270733.1"],
     },
@@ -71,6 +84,8 @@ QC_CONSTANTS = {
     # Leading records read from each BAM for the read names, instruments and read lengths of the
     # sequencing-layout tables: a sample of the first records, not of the whole BAM.
     "bam_head_records": 200000,
+    # The share of a barcode's UMIs in its N most abundant genes (share_umi_top_genes).
+    "top_genes": 50,
 }
 
 
@@ -96,6 +111,50 @@ QC_PREDEMUX = bool(config["params"]["extras"].get("predemux", False))
 QC_CREATE_BAM = bool(config["params"]["gene-expression"].get("create-bam", True))
 QC_UMI_FLOOR = int(QC_SETTINGS["umi-floor"])
 QC_DICTIONARY = Path(workflow.basedir) / "workflow" / "schemas" / "qc_columns.tsv"
+
+
+def qc_gene_sets():
+    """The gene-set patterns of params.qc.reference.gene-sets, each checked."""
+    gene_sets = dict(QC_SETTINGS["reference"]["gene-sets"])
+    for key, pattern in gene_sets.items():
+        try:
+            re.compile(pattern)
+        except re.error as err:
+            raise WorkflowError(
+                "params.qc.reference.gene-sets.{}: {!r} is not a regular expression: {}".format(
+                    key, pattern, err
+                )
+            )
+    return gene_sets
+
+
+def qc_sex_markers():
+    """
+    The sex typing's markers (params.predemux.sex, with the defaults of rule predemux_sex_calls),
+    so the droplet table counts the genes that sex_calls.csv sums, whether or not predemux is on.
+    """
+    sex = (config["params"].get("predemux") or {}).get("sex") or {}
+    x_marker = sex.get("xist-gene", "XIST")
+    chry = sex.get("chrY-markers", "RPS4Y1,DDX3Y,UTY,USP9Y,EIF1AY,KDM5D")
+    # chrY-markers may be comma-separated text or a list of names; nothing else is accepted.
+    if isinstance(chry, str):
+        chry = chry.split(",")
+    if not isinstance(x_marker, str) or not isinstance(chry, list) or not all(
+        isinstance(m, str) for m in chry
+    ):
+        raise WorkflowError(
+            "params.predemux.sex: xist-gene is a gene name, and chrY-markers is comma-separated "
+            "gene names or a list of them"
+        )
+    markers = {
+        "x_marker": x_marker.strip(),
+        "chry_markers": list(dict.fromkeys(m.strip() for m in chry if m.strip())),
+    }
+    if not markers["x_marker"] or not markers["chry_markers"]:
+        raise WorkflowError("params.predemux.sex: xist-gene and chrY-markers may not be empty")
+    if markers["x_marker"] in markers["chry_markers"]:
+        raise WorkflowError("params.predemux.sex: xist-gene is also listed in chrY-markers")
+    return markers
 
 
 def qc_dir(cohort=False):
@@ -213,6 +272,13 @@ QC_TABLES = [
         domain="lane_mates_in_run",
         absent_row_means="outside_domain",
         capture_status="captures.preprocessing.index_hopping.index_hopping_status",
+    ),
+    # One row per droplet candidate and sex marker gene with at least one UMI.
+    # (Snakemake reads `rule` at the start of a line as its keyword, so it shares a line here.)
+    QcTable(
+        "droplets.preprocessing.sex_markers.tsv.gz", rule="qc_droplets",
+        domain="droplet_candidates_sex_markers_nonzero",
+        absent_row_means="zero",
     ),
 ]
 
@@ -466,6 +532,12 @@ rule qc_cohort_run_record:
         "../scripts/qc_run_record.py"
 
 
+QC_GENE_SETS = qc_gene_sets()
+QC_SEX_MARKERS = qc_sex_markers()
+QC_RUN_PARAMETERS["reference_gene_sets"] = dict(QC_GENE_SETS)
+QC_RUN_PARAMETERS["sex_markers"] = dict(QC_SEX_MARKERS)
+
+
 rule qc_droplets:
     """
     One row per droplet candidate: every barcode with at least the UMI floor of Gene Expression
@@ -473,6 +545,8 @@ rule qc_droplets:
     gives UMIs, genes, reads, reads per UMI, the shares of molecules with one read and of
     non-transcriptomic molecules, the UMI rank and the memberships. Gene Expression UMIs are
     counted from the molecule file and from the raw matrix, and the rule stops if they differ.
+    It also gives the UMIs and shares on four gene sets, the share in the barcode's most abundant
+    genes and the sex typing's marker counts, with each marker gene's count in a sibling table.
     """
     input:
         molecule_info = qc_input("molecule_info"),
@@ -480,11 +554,15 @@ rule qc_droplets:
         cell_barcodes = qc_input("cell_barcodes"),
         predemux_barcodes = qc_input("predemux_barcodes")
     output:
-        table = qc_table("droplets.preprocessing").path
+        table = qc_table("droplets.preprocessing").path,
+        sex_markers = qc_table("droplets.preprocessing.sex_markers").path
     log:
         log_dir/"qc/qc_droplets/{capture}.log"
     params:
-        umi_floor = QC_UMI_FLOOR
+        umi_floor = QC_UMI_FLOOR,
+        gene_sets = QC_GENE_SETS,
+        top_genes = QC_CONSTANTS["top_genes"],
+        sex_markers = QC_SEX_MARKERS
     conda:
         "../envs/qc.yaml"
     script:

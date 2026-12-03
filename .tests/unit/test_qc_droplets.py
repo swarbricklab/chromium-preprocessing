@@ -57,6 +57,15 @@ RAW_BARCODES = ["AAAA-1", "ACGT-1", "CCCC-1", "GGGG-1", "TTTT-1", "TTTT-2"]
 CELLS = ["AAAA-1", "ACGT-1", "GGGG-1", "TTTT-2"]
 PREDEMUX = ["TTTT-2", "AAAA-1", "ACGT-1"]
 FLOOR = 3
+# Gene shares and sex markers need settings whose sets match these feature names; their values are
+# tested in test_qc_gene_shares.py.
+SETTINGS = {
+    "gene_sets": {"mitochondrial": "^N0$", "ribosomal-protein": "^N1$", "haemoglobin": "^N3$", "malat1": "^N0$"},
+    "top_genes": 2,
+    "sex_markers": {"x_marker": "N0", "chry_markers": ["N1", "N3"]},
+}
+# The columns this file tests; later groups append theirs after them.
+CORE_COLUMNS = 13
 
 
 def write_molecule_info(path, molecules=MOLECULES, sequences=SEQUENCES, umi_type=True, introns=None):
@@ -125,7 +134,7 @@ class Inputs:
 
     def capture(self, predemux=True, floor=FLOOR):
         return qc_droplets.load_capture(
-            "cap", self.mol, self.raw, self.cells, self.predemux if predemux else None, floor
+            "cap", self.mol, self.raw, self.cells, self.predemux if predemux else None, floor, SETTINGS
         )
 
 
@@ -250,22 +259,24 @@ def test_end_to_end_writes_a_checked_deterministic_table():
     with tempfile.TemporaryDirectory() as tmp:
         inputs = Inputs(tmp)
         out = os.path.join(tmp, "qc", "cap", "droplets.preprocessing.tsv.gz")
-        qc_droplets.main(inputs.mol, inputs.raw, inputs.cells, inputs.predemux, out, "cap", FLOOR)
+        qc_droplets.main(inputs.mol, inputs.raw, inputs.cells, inputs.predemux, out, "cap", FLOOR, SETTINGS)
         assert check_qc_tables.check_files([out]) == 0
         first = open(out, "rb").read()
-        qc_droplets.main(inputs.mol, inputs.raw, inputs.cells, inputs.predemux, out, "cap", FLOOR)
+        qc_droplets.main(inputs.mol, inputs.raw, inputs.cells, inputs.predemux, out, "cap", FLOOR, SETTINGS)
         assert open(out, "rb").read() == first
         lines = gzip.decompress(first).decode("utf-8").splitlines()
         assert lines[0].split("\t")[:3] == ["capture_id", "barcode", "n_umi"]
+        lines = ["\t".join(line.split("\t")[:CORE_COLUMNS]) for line in lines]
         assert lines[1:] == [
             "cap\tAAAA-1\t3\t2\t7\t2.33333\t0.333333\t0.333333\t2\ttrue\ttrue\tassessed\ttrue",
             "cap\tACGT-1\t0\t0\t0\t\t\t\t6\ttrue\ttrue\tassessed\tfalse",
             "cap\tGGGG-1\t1\t1\t1\t1\t1\t1\t4\ttrue\tfalse\tassessed\tfalse",
             "cap\tTTTT-2\t4\t3\t9\t2.25\t0.5\t0.5\t1\ttrue\ttrue\tassessed\ttrue",
         ]
-        qc_droplets.main(inputs.mol, inputs.raw, inputs.cells, None, out, "cap", FLOOR)
+        qc_droplets.main(inputs.mol, inputs.raw, inputs.cells, None, out, "cap", FLOOR, SETTINGS)
         assert check_qc_tables.check_files([out]) == 0
         lines = gzip.decompress(open(out, "rb").read()).decode("utf-8").splitlines()
+        lines = ["\t".join(line.split("\t")[:CORE_COLUMNS]) for line in lines]
         assert lines[3] == "cap\tGGGG-1\t1\t1\t1\t1\t1\t1\t4\ttrue\t\tpredemux_not_run\tfalse"
 
 
