@@ -83,6 +83,9 @@ QC_DEFAULTS = {
         # auto: the ranks Cell Ranger 9.0.1 takes as ambient for the capture's chemistry, which
         # differ by chemistry; or {"first-rank": ..., "last-rank": ...}.
         "rank-window": "auto",
+        # [min, max] Gene Expression UMIs of the uncalled barcodes of the profile over a UMI window,
+        # both included; min may not be under umi-floor.
+        "umi-window": [10, 100],
     },
     "index-hopping": {
         "enabled": True,
@@ -229,6 +232,36 @@ def qc_ambient_settings():
                 "params.qc.ambient.rank-window: first-rank must be at least 1 and at most last-rank"
             )
     return {"ambient_commonest_genes": commonest, "ambient_rank_window": window}
+
+
+def qc_ambient_umi_window_setting():
+    """
+    The window of the ambient profile over UMI counts (params.qc.ambient.umi-window), checked: [min,
+    max] Gene Expression UMIs, both included. A window that starts under params.qc.umi-floor is
+    refused: the droplet table has no row for a barcode under the floor, so it could not flag the
+    window's barcodes there.
+    """
+    window = QC_SETTINGS["ambient"]["umi-window"]
+    if (
+        not isinstance(window, (list, tuple))
+        or len(window) != 2
+        or not all(isinstance(v, int) and not isinstance(v, bool) for v in window)
+    ):
+        raise WorkflowError(
+            "params.qc.ambient.umi-window: two whole numbers [min, max], got {!r}".format(window)
+        )
+    low, high = int(window[0]), int(window[1])
+    if low > high:
+        raise WorkflowError(
+            "params.qc.ambient.umi-window: [{}, {}] starts above its end".format(low, high)
+        )
+    if low < QC_UMI_FLOOR:
+        raise WorkflowError(
+            "params.qc.ambient.umi-window starts at {} UMIs, under params.qc.umi-floor ({}): the "
+            "droplet table has no row for a barcode under the floor. Set the window's first value to "
+            "the floor or above, or lower the floor.".format(low, QC_UMI_FLOOR)
+        )
+    return [low, high]
 
 
 def qc_dir(cohort=False):
@@ -384,6 +417,8 @@ QC_TABLES = [
     QcTable("captures.preprocessing.satellite_edits.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.satellite_edits.satellite_edits_status", enabled=QC_SATELLITE_EDITS),
     QcTable("umi_bins.preprocessing.molecules.tsv", rule="qc_droplets", domain="raw_matrix_barcodes", absent_row_means="not_applicable"),
     QcTable("captures.preprocessing.sex_markers.tsv", rule="qc_droplets", domain="capture", absent_row_means="not_applicable"),
+    QcTable("genes.preprocessing.ambient_umi_window.tsv.gz", rule="qc_droplets", domain="gene_expression_genes_of_assessed_profiles", absent_row_means="outside_domain", capture_status="captures.preprocessing.ambient_umi_window.ambient_umi_window_profile_status"),
+    QcTable("captures.preprocessing.ambient_umi_window.tsv", rule="qc_droplets", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.ambient_umi_window.ambient_umi_window_profile_status"),
 ]
 
 
@@ -649,6 +684,8 @@ QC_RUN_PARAMETERS["ambient_rank_window"] = (
     if QC_AMBIENT["ambient_rank_window"] is None
     else dict(QC_AMBIENT["ambient_rank_window"], source="config")
 )
+QC_AMBIENT_UMI_WINDOW = qc_ambient_umi_window_setting()
+QC_RUN_PARAMETERS["ambient_umi_window"] = list(QC_AMBIENT_UMI_WINDOW)
 
 
 rule qc_droplets:
@@ -667,6 +704,8 @@ rule qc_droplets:
     the mitochondrial gene set are in the droplet table too; from the same sums, a sibling table per
     UMI bin gives reads, molecules with one read, non-transcriptomic molecules and mitochondrial UMIs
     of all barcodes and of Cell Ranger's cells, and one row names the sex markers the reference holds.
+    A second descriptive ambient profile, over the barcodes Cell Ranger did not call whose UMIs lie in
+    params.qc.ambient.umi-window, gives a droplet flag and two sibling tables of the same kinds.
     """
     input:
         molecule_info = qc_input("molecule_info"),
@@ -679,7 +718,9 @@ rule qc_droplets:
         ambient_genes = qc_table("genes.preprocessing.ambient_rank_window").path,
         ambient_capture = qc_table("captures.preprocessing.ambient_rank_window").path,
         molecule_bins = qc_table("umi_bins.preprocessing.molecules").path,
-        sex_marker_capture = qc_table("captures.preprocessing.sex_markers").path
+        sex_marker_capture = qc_table("captures.preprocessing.sex_markers").path,
+        ambient_umi_window_genes = qc_table("genes.preprocessing.ambient_umi_window").path,
+        ambient_umi_window_capture = qc_table("captures.preprocessing.ambient_umi_window").path
     log:
         log_dir/"qc/qc_droplets/{capture}.log"
     params:
@@ -688,7 +729,8 @@ rule qc_droplets:
         top_genes = QC_CONSTANTS["top_genes"],
         sex_markers = QC_SEX_MARKERS,
         ambient_commonest_genes = QC_AMBIENT["ambient_commonest_genes"],
-        ambient_rank_window = QC_AMBIENT["ambient_rank_window"]
+        ambient_rank_window = QC_AMBIENT["ambient_rank_window"],
+        ambient_umi_window = QC_AMBIENT_UMI_WINDOW
     conda:
         "../envs/qc.yaml"
     script:
