@@ -20,6 +20,12 @@ Writes two tables:
   - read_classes.preprocessing.tsv: one row per class, over every Gene Expression read of the
     capture: the reads classified, the reads in the class, those of them without a CB tag, and the
     share.
+and, with the setting population_tables (the rule sets it when the populations accumulator,
+qc_bam_populations.py, is registered), a third:
+  - read_classes.preprocessing.populations.tsv: one row per barcode population and class, the same
+    counts as the capture's rows summed over the population's barcodes (over every barcode with a
+    read, not only those at the floor). The five populations that split every read once sum to the
+    capture's rows.
 Two kinds of class depend on settings and are not assessed without them: overlaps_intervals (the
 intervals of params.qc.reference.read-class-intervals, no default) and putative_optical_duplicate
 (params.qc.bam-pass.read-classes.putative-optical-duplicates, default false). Their per-barcode
@@ -44,13 +50,15 @@ import re
 import numpy as np
 import pandas as pd
 
+import qc_bam_populations
 from qc_bam_pass import UNPLACED
 from qc_bam_pass import Accumulator as _Base
 from qc_bam_pass import MergedCounts
-from qc_io import STATUS_ASSESSED, STATUS_NOT_ASSESSED, write_table
+from qc_io import STATUS_ASSESSED, STATUS_NO_COVERAGE, STATUS_NOT_ASSESSED, write_table
 
 DROPLETS = "droplets.preprocessing.read_classes"
 CAPTURES = "read_classes.preprocessing"
+POPULATIONS = "read_classes.preprocessing.populations"
 DICTIONARY = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "schemas", "qc_read_classes.tsv")
 COLUMN_PREFIX = "n_bam_reads_class_"
 CODE_BITS = 32  # predicates evaluated per record; the barcode's index takes the upper 32 bits
@@ -429,6 +437,8 @@ class Accumulator(_Base):
             bool(self.settings.get("putative_optical_duplicates")),
             self.settings.get("contig_sets"),
         )
+        if self.settings.get("population_tables"):
+            self.tables = (DROPLETS, CAPTURES, POPULATIONS)
         # An interval on a contig the BAMs do not have (MT against chrM, say) would count no read
         # and still read as assessed: stop instead.
         if layout.bams:
@@ -469,6 +479,9 @@ class Accumulator(_Base):
                     self.plan.assessed[rc.name] = False
         write_table(self.droplet_frame(barcodes, context, dictionary), paths[DROPLETS], DROPLETS, dictionary)
         write_table(self.class_frame(barcodes, no_barcode, context, dictionary), paths[CAPTURES], CAPTURES, dictionary)
+        if POPULATIONS in self.tables:
+            frame = self.population_frame(barcodes, no_barcode, context, dictionary)
+            write_table(frame, paths[POPULATIONS], POPULATIONS, dictionary)
 
     def _status_of(self, kind):
         names = [rc.name for rc in self.classes if rc.kind == kind]
@@ -534,4 +547,33 @@ class Accumulator(_Base):
                 )
             rows.append(row)
         rows.sort(key=lambda r: r["read_class"])
+        return pd.DataFrame([[r.get(c) for c in columns] for r in rows], columns=columns, dtype=object)
+
+    def population_frame(self, merged, no_barcode, context, dictionary):
+        """One row per barcode population and class: the class_frame counts summed over the
+        population's barcodes (qc_bam_populations.Populations.sum_by_population)."""
+        columns = [c.column for c in dictionary[POPULATIONS]]
+        sums = None
+        if context.status == STATUS_ASSESSED and context.populations is not None:
+            sums = context.populations.sum_by_population(merged.keys(), merged.array(), no_barcode)
+        rows = []
+        for population in qc_bam_populations.POPULATIONS:
+            status = qc_bam_populations.population_status(context, population)
+            for k, rc in enumerate(self.classes):
+                row = {"capture_id": context.capture_id, "barcode_population": population, "read_class": rc.name}
+                if status == STATUS_ASSESSED and not self.plan.assessed[rc.name]:
+                    row["read_class_population_status"] = STATUS_NOT_ASSESSED
+                elif status != STATUS_ASSESSED:
+                    row["read_class_population_status"] = status
+                else:
+                    classified, in_class = int(sums[population][0]), int(sums[population][k + 1])
+                    row.update(
+                        {
+                            "read_class_population_status": STATUS_ASSESSED if classified else STATUS_NO_COVERAGE,
+                            "n_population_reads_classified": classified,
+                            "n_population_reads_in_class": in_class,
+                            "share_population_reads_in_class": in_class / classified if classified else None,
+                        }
+                    )
+                rows.append(row)
         return pd.DataFrame([[r.get(c) for c in columns] for r in rows], columns=columns, dtype=object)
