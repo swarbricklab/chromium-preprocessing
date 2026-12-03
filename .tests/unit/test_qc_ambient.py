@@ -401,16 +401,17 @@ def test_end_to_end_tables_are_checked_deterministic_and_independent_of_barcode_
         genes = _text(out["genes.preprocessing.ambient_rank_window.tsv.gz"])
         row = _text(out["captures.preprocessing.ambient_rank_window.tsv"])
         droplets = _text(out["droplets.preprocessing.tsv.gz"])
+    # The last column is each gene's share of the UMIs pooled over the cells: AAAA-1's 32 (TTTT-1 has none).
     assert genes == [
-        "capture_id\tgene_id\tambient_rank_window_gene_name\tn_ambient_rank_window_umi_on_gene\tshare_ambient_rank_window_umi_on_gene\tambient_rank_window_rank_of_gene\tis_ambient_rank_window_commonest_gene",
-        "cap\tENSG01\tG2\t3\t0.166667\t2\ttrue",
-        "cap\tENSG02\tG3\t3\t0.166667\t3\ttrue",
-        "cap\tENSG03\tG1\t3\t0.166667\t4\tfalse",
-        "cap\tENSG04\tG4\t2\t0.111111\t5\tfalse",
-        "cap\tENSG05\tG5\t1\t0.0555556\t6\tfalse",
-        "cap\tENSG06\tG6\t0\t0\t\tfalse",
-        "cap\tENSG09\tMT-CO1\t5\t0.277778\t1\ttrue",
-        "cap\tENSG10\tMT-ND1\t1\t0.0555556\t7\tfalse",
+        "capture_id\tgene_id\tambient_rank_window_gene_name\tn_ambient_rank_window_umi_on_gene\tshare_ambient_rank_window_umi_on_gene\tambient_rank_window_rank_of_gene\tis_ambient_rank_window_commonest_gene\tshare_cells_umi_on_gene",
+        "cap\tENSG01\tG2\t3\t0.166667\t2\ttrue\t0.3125",
+        "cap\tENSG02\tG3\t3\t0.166667\t3\ttrue\t0",
+        "cap\tENSG03\tG1\t3\t0.166667\t4\tfalse\t0.3125",
+        "cap\tENSG04\tG4\t2\t0.111111\t5\tfalse\t0",
+        "cap\tENSG05\tG5\t1\t0.0555556\t6\tfalse\t0",
+        "cap\tENSG06\tG6\t0\t0\t\tfalse\t0.3125",
+        "cap\tENSG09\tMT-CO1\t5\t0.277778\t1\ttrue\t0.0625",
+        "cap\tENSG10\tMT-ND1\t1\t0.0555556\t7\tfalse\t0",
     ]
     header, values = row[0].split("\t"), row[1].split("\t")
     assert dict(zip(header, values)) == {
@@ -423,6 +424,9 @@ def test_end_to_end_tables_are_checked_deterministic_and_independent_of_barcode_
         "n_tied_barcodes_in_ambient_rank_window_at_last_rank": "1", "n_ambient_rank_window_commonest_genes": "3",
         "n_mitochondrial_ambient_rank_window_commonest_genes": "1", "share_ambient_rank_window_umi_mitochondrial": "0.333333",
         "share_ambient_rank_window_umi_commonest_genes": "0.611111",
+        # The window (ACGC-1, ACGG-1, CCCC-1, GTTA-1) has no barcode above 100 UMIs and two at or above the floor of 5.
+        "share_ambient_rank_window_umi_from_barcodes_above_100_umi": "0",
+        "n_barcodes_in_ambient_rank_window_at_or_above_umi_floor": "2",
     }
     header = droplets[0].split("\t")
     at = header.index("n_umi_ambient_commonest_genes")
@@ -447,7 +451,8 @@ def test_end_to_end_tables_are_checked_deterministic_and_independent_of_barcode_
 
 def test_no_cell_called():
     """Cell Ranger called no cell: the ambient tables are written, checked and the same as with
-    cells, since the rank window does not read the cell list."""
+    cells, since the rank window does not read the cell list; only the gene table's share of the
+    cells' UMIs is empty."""
     with tempfile.TemporaryDirectory() as tmp:
         out = _write_all(tmp)
         with_cells = {k: open(p, "rb").read() for k, p in out.items()}
@@ -458,8 +463,14 @@ def test_no_cell_called():
         qc_droplets.main(mol, raw, os.path.join(tmp, "cells.tsv.gz"), None, out[names[0]], "cap", FLOOR,
                          settings(), out[names[1]], out[names[2]], out[names[3]])
         assert check_qc_tables.check_files(list(out.values())) == 0
-        for name in ("genes.preprocessing.ambient_rank_window.tsv.gz", "captures.preprocessing.ambient_rank_window.tsv"):
-            assert open(out[name], "rb").read() == with_cells[name], name
+        name = "captures.preprocessing.ambient_rank_window.tsv"
+        assert open(out[name], "rb").read() == with_cells[name], name
+        name = "genes.preprocessing.ambient_rank_window.tsv.gz"
+        without = [line.split("\t") for line in _text(out[name])]
+        before = [line.split("\t") for line in gzip.decompress(with_cells[name]).decode("utf-8").splitlines()]
+        assert without[0][-1] == "share_cells_umi_on_gene"
+        assert [r[:-1] for r in without] == [r[:-1] for r in before]
+        assert all(r[-1] == "" for r in without[1:])
 
 
 def test_ambient_columns_need_settings():

@@ -107,6 +107,8 @@ params:
   #   ambient:
   #     rank-window: auto       # Cell Ranger's ranks for the chemistry (45001 to 90000 for 3' v3), or
   #                             # first-rank and last-rank (counted from 1, both included) beneath it
+  #     umi-window: [10, 100]   # [min, max] UMIs of the uncalled barcodes of the second ambient profile;
+  #                             # min at or above umi-floor (as sc_pileup's empties.umi_window)
   #   index-hopping:
   #     enabled: true           # join each capture's molecules with its lane mates' (index hopping)
   #     libraries: single-index # single-index or all: which captures are joined

@@ -857,8 +857,8 @@ is the droplets of 1 to 99 UMIs, the ambient set of DropletUtils' `emptyDrops` i
 | File | Rows | Columns |
 |------|------|---------|
 | `droplets.preprocessing.tsv.gz` | droplet candidates | `n_umi_ambient_commonest_genes`, `share_umi_ambient_commonest_genes`, `is_in_ambient_rank_window`, `ambient_commonest_genes_status` |
-| `genes.preprocessing.ambient_rank_window.tsv.gz` | one per Gene Expression gene of the raw matrix, with zeros for the genes that have no UMI in the window, keyed `capture_id` and `gene_id`; no row when the profile is not assessed | `ambient_rank_window_gene_name`, `n_ambient_rank_window_umi_on_gene`, `share_ambient_rank_window_umi_on_gene`, `ambient_rank_window_rank_of_gene`, `is_ambient_rank_window_commonest_gene` |
-| `captures.preprocessing.ambient_rank_window.tsv` | one, keyed `capture_id` | the window's bounds and how they were chosen, its barcodes and UMIs, the UMIs and ties at each bound, the profile's mitochondrial share, its commonest genes and how many of them are mitochondrial (the droplet table's mitochondrial gene set) |
+| `genes.preprocessing.ambient_rank_window.tsv.gz` | one per Gene Expression gene of the raw matrix, with zeros for the genes that have no UMI in the window, keyed `capture_id` and `gene_id`; no row when the profile is not assessed | `ambient_rank_window_gene_name`, `n_ambient_rank_window_umi_on_gene`, `share_ambient_rank_window_umi_on_gene`, `ambient_rank_window_rank_of_gene`, `is_ambient_rank_window_commonest_gene`, and `share_cells_umi_on_gene`, the gene's share of the UMIs pooled over Cell Ranger's cells |
+| `captures.preprocessing.ambient_rank_window.tsv` | one, keyed `capture_id` | the window's bounds and how they were chosen, its barcodes and UMIs, the UMIs and ties at each bound, the profile's mitochondrial share, its commonest genes and how many of them are mitochondrial (the droplet table's mitochondrial gene set); the share of its UMIs from barcodes above 100 UMIs, and its barcodes at or above the UMI floor, which are those with a row in the droplet table |
 
 The two sibling tables are in `summary/qc/<capture>/`. A gene with no UMI in the window has no row in
 the gene table.
@@ -968,6 +968,7 @@ The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells
 | Read groups | `summary/read_groups.preprocessing.tsv` |
 | Barcodes and UMIs per UMI bin | `summary/umi_bins.preprocessing.tsv` |
 | The ambient profile's rank window per capture: its bounds, the UMIs and ties at both bounds, its mitochondrial and commonest-gene shares | `summary/captures.preprocessing.ambient_rank_window.tsv` |
+| The ambient profile's UMI window per capture: its barcodes and UMIs, the cells in its range, its mitochondrial and commonest-gene shares | `summary/captures.preprocessing.ambient_umi_window.tsv` |
 | Molecules shared with lane mates (index hopping), per capture and per pair of mates | `summary/captures.preprocessing.index_hopping.tsv`, `summary/capture_pairs.preprocessing.index_hopping.tsv` |
 | Cell Ranger's cell-calling values per capture, where `params.qc.cell-calling.enabled` is true | `summary/captures.preprocessing.cell_calling.tsv` |
 | Records and reads the BAM pass read per capture | `summary/captures.preprocessing.bam_pass.tsv` |
@@ -980,7 +981,7 @@ The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells
 | Reads, molecules with one read, non-transcriptomic molecules and mitochondrial UMIs per UMI bin, for all barcodes and for Cell Ranger's cells | `summary/umi_bins.preprocessing.molecules.tsv` |
 | The sex markers each capture's reference holds | `summary/captures.preprocessing.sex_markers.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
-| Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
+| Per barcode, and per gene of the ambient profiles | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz`, `genes.preprocessing.ambient_rank_window.tsv.gz` and `genes.preprocessing.ambient_umi_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
 
 A cohort copy covers the captures of the run's captures sheet. A capture processed in another output
@@ -1513,6 +1514,51 @@ Ranger's cells) and `predemux_barcodes_path` (the predemux list, empty when pred
 to `outs.results` like `raw_matrix_path`. A selector of empty droplets that leaves out every cell
 needs both: a Cell Ranger cell that the predemux filter dropped is in the first list only.
 
+### Ambient profile over a UMI window
+
+A second descriptive ambient profile is built over the barcodes that Cell Ranger did not call a cell
+and whose Gene Expression UMIs lie in `params.qc.ambient.umi-window`, `[min, max]` with both ends
+included (default `[10, 100]`). The shape and the default are those of sc_pileup's
+`empties.umi_window`, so a consumer can set the two alike. Nothing ties the two settings, and each
+module's run record holds its own value. The window is taken before any exclusion: a Cell Ranger cell
+inside its range is left out and counted, and no other barcode is left out. With the default window,
+a barcode of 9 UMIs is outside, barcodes of 10 and 100 UMIs are inside, one of 101 is outside, and a
+Cell Ranger cell of 50 UMIs is left out.
+
+| File | Rows | Columns |
+|------|------|---------|
+| `droplets.preprocessing.tsv.gz` | droplet candidates | `is_in_ambient_umi_window` |
+| `genes.preprocessing.ambient_umi_window.tsv.gz` | one per Gene Expression gene of the raw matrix, zeros included, keyed `capture_id` and `gene_id`; no row when the profile is not assessed | `ambient_umi_window_gene_name`, `n_ambient_umi_window_umi_on_gene`, `share_ambient_umi_window_umi_on_gene`, `ambient_umi_window_rank_of_gene`, `is_ambient_umi_window_commonest_gene`, `share_cells_umi_on_gene_beside_ambient_umi_window` |
+| `captures.preprocessing.ambient_umi_window.tsv` | one, keyed `capture_id` | the window, its barcodes and UMIs, the Cell Ranger cells in its range, the share of its UMIs from barcodes above 100 UMIs, the profile's mitochondrial share, its commonest genes and how many of them are mitochondrial |
+
+Genes are ranked as in the profile over the rank window, and the commonest genes are the first 20
+(`ambient_commonest_genes`). The status `ambient_umi_window_profile_status` is `assessed` when the
+window holds a barcode and `no_coverage` when it holds none; then the gene table has no row and the
+commonest-gene values are empty. Each gene's share of the UMIs pooled over Cell Ranger's cells is in
+both gene tables, so either profile can be read against the cells. The table check compares the two
+copies gene by gene.
+
+The window's first value may not be under `params.qc.umi-floor`: the workflow stops with a message
+that names both settings. So every barcode of the window is a droplet candidate, and the droplet
+table's flag lists the whole window.
+
+The window holds more than ambient RNA, and leaves all of it in:
+
+- satellite barcodes of called cells (`source_barcode` in `droplets.preprocessing.satellites`);
+- phantom cells made by index hopping (`share_molecules_mate_more_reads` in
+  `droplets.preprocessing.index_hopping`);
+- barcodes rich in mitochondrial RNA (`share_umi_mitochondrial`), and debris and fragments of cells.
+
+"Not a cell" here means not a Cell Ranger cell. A selector that leaves out the cells of another list,
+such as the predemux list, keeps the Cell Ranger cells that list dropped, and
+`n_cellranger_cells_in_ambient_umi_window_range` counts the Cell Ranger cells in the window's range.
+
+Both ambient profiles are the module's own descriptive measures, and no tool is run for them. The
+rank window takes Cell Ranger 9.0.1's ambient ranks, and the UMI window's default ends at
+DropletUtils `emptyDrops`' bound of 100 UMIs. Neither profile is Cell Ranger's ambient set,
+`emptyDrops`' ambient profile or SoupX's soup (1 to 99 UMIs by default). The run record lists the
+window under `parameters` (`ambient_umi_window`).
+
 ### References
 
 A table that follows a published tool says so in its section. Each line below names the tool and
@@ -1536,7 +1582,8 @@ says whether the module runs it, re-implements it with a check against it, or fo
   profile follows its idea of a profile of ambient barcodes loosely, over Cell Ranger's rank window
   in place of its barcodes of 100 UMIs or fewer.
 - SoupX (Young and Behjati 2020, doi:10.1093/gigascience/giaa151): followed loosely, for a soup
-  profile of a capture's ambient RNA; it is not run, and its soup of 1 to 99 UMIs is not used.
+  profile of a capture's ambient RNA; it is not run, and its soup of 1 to 99 UMIs is not used. The
+  profile over a UMI window is the module's own, over 10 to 100 UMIs by default.
 - DropletUtils 1.26.0 `barcodeRanks` (Lun and colleagues 2019): the capture table's knee and
   inflection re-implement it in Python, checked against it in R on 25 curves.
 - Cell Ranger 9.0.1's cell-calling stage (`FILTER_BARCODES`): the cell-calling values run it again,
