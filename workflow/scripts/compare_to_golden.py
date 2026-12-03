@@ -12,12 +12,19 @@ So this is a *deny-list* comparison: every file is compared byte-for-byte
 (decompressing .gz first, so gzip's embedded mtime is not a false difference)
 EXCEPT files matching IGNORE, which are only checked for presence, not content.
 
+A diagnostics run record (run.json in summary/qc/ or summary/qc/<capture>/) is
+compared as JSON instead: both files are parsed, the keys in RUN_RECORD_SKIPPED_KEYS
+are dropped at any depth, and the rest must be equal. The report names the keys that
+differ. The copy of the column dictionary beside the cohort run record
+(summary/qc/qc_columns.tsv) is compared with the checkout's own
+workflow/schemas/qc_columns.tsv, not with the golden's copy.
+
 Exit 0 if the produced tree matches the golden (ignoring IGNORE content); exit 1
 with a report otherwise.
 
 Usage: compare_to_golden.py <produced_dir> <golden_dir> [--label NAME]
 """
-import argparse, gzip, hashlib, os, sys
+import argparse, gzip, hashlib, json, os, sys
 
 # Files whose *content* legitimately varies run-to-run (checked for presence only).
 # Matched by basename suffix, except the exact-name/dir/path cases below.
@@ -49,6 +56,37 @@ IGNORE_DIR_PARTS = ("logs",)   # anything under a logs/ directory
 IGNORE_PATH_SUBSTRINGS = (
     os.path.join("web_summaries", "captures") + os.sep,
     os.path.join("cell_types", "captures") + os.sep,
+)
+
+# Run records of the diagnostics tables (workflow/scripts/qc_run_record.py), compared as JSON: a
+# file of this name in summary/qc/ (the cohort's) or in summary/qc/<capture>/. A file of the same
+# name anywhere else is compared byte for byte.
+RUN_RECORD_NAME = "run.json"
+RUN_RECORD_FOLDER = ("summary", "qc")
+# Keys of a run record left out of the comparison, at any depth, with the reason. This is the one
+# list: the record writer imports it and puts every value that is not stable between two Cell
+# Ranger runs of the same data under one of these keys.
+RUN_RECORD_SKIPPED_KEYS = {
+    "git_commit": "the commit of the module checkout that wrote the record; a clone at another "
+    "commit with the same rules writes the same content",
+    "consumer_commit": "the consumer repository's commit, passed through config; it says where a "
+    "run came from, not what it read or wrote",
+    "file_identity": "file-level values (sizes, whole-file and BAM-header digests, object digests "
+    "supplied by the consumer) that change between two Cell Ranger runs of the same data or "
+    "between clones: a multi molecule file stores a hash of a config that holds absolute paths, "
+    "and a BAM header can store samtools' command line with absolute temporary paths",
+    "git_commit_status": "whether git_commit could be read; a fact about the checkout",
+    "git_dirty": "whether a tracked file of the checkout differs from its commit",
+    "code_sha256": "a digest of the diagnostics rules, scripts and schemas the checkout holds, a "
+    "function of tracked files",
+    "dictionaries": "each dictionary's version and content digest, a function of tracked files; a "
+    "unit test checks that the digest equals the file's",
+}
+# The copy of the column dictionary beside the cohort run record, compared with the checkout's own
+# dictionary: the copy is a function of a tracked file, so the golden's copy would test nothing.
+DICTIONARY_COPY_NAME = "qc_columns.tsv"
+CHECKOUT_DICTIONARY = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "schemas", DICTIONARY_COPY_NAME
 )
 
 
@@ -83,6 +121,62 @@ def content_hash(path):
     return h.hexdigest()
 
 
+def is_run_record(rel):
+    """True for a run record: summary/qc/run.json or summary/qc/<capture>/run.json."""
+    parts = os.path.normpath(rel).split(os.sep)
+    if parts[-1] != RUN_RECORD_NAME:
+        return False
+    return tuple(parts[-3:-1]) == RUN_RECORD_FOLDER or tuple(parts[-4:-2]) == RUN_RECORD_FOLDER
+
+
+def is_dictionary_copy(rel):
+    """True for the column dictionary's copy beside the cohort run record, summary/qc/qc_columns.tsv."""
+    parts = os.path.normpath(rel).split(os.sep)
+    return parts[-1] == DICTIONARY_COPY_NAME and tuple(parts[-3:-1]) == RUN_RECORD_FOLDER
+
+
+def drop_skipped_keys(value, skipped=RUN_RECORD_SKIPPED_KEYS):
+    """A parsed JSON value with every dict key named in `skipped` removed, at any depth."""
+    if isinstance(value, dict):
+        return {k: drop_skipped_keys(v, skipped) for k, v in value.items() if k not in skipped}
+    if isinstance(value, list):
+        return [drop_skipped_keys(v, skipped) for v in value]
+    return value
+
+
+def json_differences(produced, golden, path=""):
+    """Paths of the keys where two parsed JSON values differ, with '/' between levels and [i] for
+    a list item. A value of another type differs (true is not 1, 1 is not 1.0)."""
+    if isinstance(produced, dict) and isinstance(golden, dict):
+        out = []
+        for key in sorted(set(produced) | set(golden)):
+            sub = f"{path}/{key}" if path else key
+            if key not in golden:
+                out.append(f"{sub} (only in produced)")
+            elif key not in produced:
+                out.append(f"{sub} (only in golden)")
+            else:
+                out.extend(json_differences(produced[key], golden[key], sub))
+        return out
+    if isinstance(produced, list) and isinstance(golden, list) and len(produced) == len(golden):
+        out = []
+        for i, (a, b) in enumerate(zip(produced, golden)):
+            out.extend(json_differences(a, b, f"{path}[{i}]"))
+        return out
+    if type(produced) is type(golden) and produced == golden:
+        return []
+    return [path or "(whole record)"]
+
+
+def compare_run_records(produced_path, golden_path, skipped=RUN_RECORD_SKIPPED_KEYS):
+    """Keys that differ between two run records once the skipped keys are dropped ([] if none)."""
+    with open(produced_path, encoding="utf-8") as f:
+        produced = json.load(f)
+    with open(golden_path, encoding="utf-8") as f:
+        golden = json.load(f)
+    return json_differences(drop_skipped_keys(produced, skipped), drop_skipped_keys(golden, skipped))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("produced")
@@ -107,13 +201,24 @@ def main():
 
     # Content differences among compared (non-ignored) common files.
     content_diffs = []
+    n_records = 0
     for rel in sorted(prod & gold):
         if is_ignored(rel):
             continue
+        produced_file, golden_file = os.path.join(args.produced, rel), os.path.join(args.golden, rel)
         try:
-            if content_hash(os.path.join(args.produced, rel)) != content_hash(os.path.join(args.golden, rel)):
+            if is_run_record(rel):
+                n_records += 1
+                keys = compare_run_records(produced_file, golden_file)
+                if keys:
+                    shown = ", ".join(keys[:10]) + (f" and {len(keys) - 10} more" if len(keys) > 10 else "")
+                    content_diffs.append(f"{rel}  (keys differ: {shown})")
+            elif is_dictionary_copy(rel):
+                if content_hash(produced_file) != content_hash(CHECKOUT_DICTIONARY):
+                    content_diffs.append(f"{rel}  (differs from the checkout's dictionary)")
+            elif content_hash(produced_file) != content_hash(golden_file):
                 content_diffs.append(rel)
-        except OSError as e:
+        except (OSError, ValueError) as e:
             content_diffs.append(f"{rel}  (read error: {e})")
 
     n_compared = sum(1 for f in (prod & gold) if not is_ignored(f))
@@ -123,6 +228,9 @@ def main():
     print(f"{tag}{'PASS' if ok else 'FAIL'}: compared {n_compared} files "
           f"({n_ignored} ignored by content), {len(content_diffs)} differ, "
           f"{len(only_prod)} extra, {len(only_gold)} missing")
+    if n_records:
+        print(f"{tag}  {n_records} run records compared as JSON without the keys "
+              f"{', '.join(RUN_RECORD_SKIPPED_KEYS)}")
 
     if only_gold:
         print(f"{tag}  MISSING from produced (in golden, not produced):")

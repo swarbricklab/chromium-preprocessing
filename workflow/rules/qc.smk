@@ -51,6 +51,10 @@ from snakemake.exceptions import WorkflowError
 # filter and its sex typing.
 QC_DEFAULTS = {
     "umi-floor": 10,
+    "provenance": {
+        "consumer-commit": "",
+        "input-digests": "",
+    },
 }
 # Numbers that fix what a column means or how a file is sampled. They are module constants and not
 # settings, so that a column name keeps one meaning in every run. Every run record lists them under
@@ -135,10 +139,12 @@ class QcTable(
             "absent_row_means",
             "enabled",
             "per_capture",
+            "capture_status",
         ),
         defaults=(
             True,  # enabled
             True,  # per_capture
+            None,  # capture_status
         ),
     )
 ):
@@ -147,6 +153,9 @@ class QcTable(
     it covers; absent_row_means: what a key of its domain with no row means (QC_ABSENT_ROW_MEANS);
     enabled: whether this run builds it; per_capture: one file per capture (True) or
     one for the cohort (False).
+    capture_status: "<table>.<column>", the status column of a table with one row per capture whose
+    word is the capture's status for this table (the run record lists it), or None when the table
+    is assessed whenever it is built.
     """
 
     __slots__ = ()
@@ -274,3 +283,145 @@ rule qc_umi_bins:
         "../envs/qc.yaml"
     script:
         "../scripts/qc_umi_bins.py"
+
+
+# --- Run record ---------------------------------------------------------------------------------
+# One run.json per capture, written after the capture's tables, and one for the cohort. A record
+# is not a table: it has no dictionary rows and is not in QC_TABLES. It lists every registered
+# table of the capture (qc_tables(), read when the job is planned) and identifies every kept output
+# of _qc_kept_outputs() that this run produces, so a table or an input name added later is recorded
+# without a change here. No table rule writes to a record. workflow/scripts/qc_run_record.py says
+# what each value is and where it comes from.
+
+# The dictionaries the tables are checked against, one per line: the run records list each one's
+# version and digest, and the cohort's record a copy of the column dictionary beside it.
+QC_DICTIONARIES = [
+    str(QC_DICTIONARY),
+]
+QC_CONSUMER_COMMIT = str(QC_SETTINGS["provenance"]["consumer-commit"] or "")
+QC_INPUT_DIGESTS = str(QC_SETTINGS["provenance"]["input-digests"] or "")
+
+
+def qc_run_record_path(cohort=False):
+    """A capture's run record, <results>/summary/qc/{capture}/run.json, or the cohort's,
+    <results>/summary/qc/run.json."""
+    if cohort:
+        return out_dir / "summary" / "qc" / "run.json"
+    return qc_dir() / "run.json"
+
+
+def qc_dictionary_copy_path():
+    """The copy of the column dictionary beside the cohort run record."""
+    return qc_run_record_path(cohort=True).parent / QC_DICTIONARY.name
+
+
+def qc_table_spec(table):
+    """What a run record says about a table besides its rows and digest."""
+    return {
+        "domain": table.domain,
+        "absent_row_means": table.absent_row_means,
+        "capture_status": table.capture_status or "",
+    }
+
+
+def qc_run_record_targets():
+    """Every capture's run record and the cohort's."""
+    return expand(qc_run_record_path(), capture=captures.index) + [
+        str(qc_run_record_path(cohort=True))
+    ]
+
+
+# Settings of tables defined further down this file. A table whose rows depend on a setting adds
+# it here where it reads the setting from the config: QC_RUN_PARAMETERS["name"] = value. The run
+# record rules read the parameters when their jobs are planned, so every entry is seen.
+QC_RUN_PARAMETERS = {}
+
+
+def qc_run_parameters():
+    """The settings a table's rows depend on, as a run record lists them."""
+    parameters = {"umi_floor": QC_UMI_FLOOR, "predemux": QC_PREDEMUX, "create_bam": QC_CREATE_BAM}
+    parameters.update(QC_CONSTANTS)
+    parameters.update(QC_RUN_PARAMETERS)
+    if QC_PREDEMUX:
+        predemux = config["params"]["predemux"]
+        parameters["predemux_thresholds"] = {
+            "min_gene_count": predemux["min-gene-count"],
+            "min_umi_count": predemux["min-umi-count"],
+            "max_mito": predemux["max-mito"],
+            "mito_pattern": predemux["mito-pattern"],
+        }
+    return parameters
+
+
+def _qc_run_record_inputs(wildcards):
+    """Named inputs of a capture's run record: its tables, every kept output this run produces
+    (BAM indexes left out, since the record reads BAM headers only) and the consumer's table of
+    object digests when one is configured."""
+    inputs = {
+        "tables": expand(
+            [t.path for t in qc_tables(per_capture=True)], capture=wildcards.capture
+        )
+    }
+    for name in _qc_kept_outputs():
+        paths = qc_input(name)(wildcards)
+        if isinstance(paths, list):
+            paths = [p for p in paths if not p.endswith(".bai")]
+        if paths:
+            inputs[name] = paths
+    if QC_INPUT_DIGESTS:
+        inputs["input_digests"] = QC_INPUT_DIGESTS
+    return inputs
+
+
+localrules:
+    qc_cohort_run_record,
+
+
+rule qc_run_record:
+    """
+    The run record of a capture: module and commit, Cell Ranger's version, chemistry and reference
+    as the kept files record them, parameters, an identity for each kept input, and each table's
+    rows, domain and content digest.
+    """
+    input:
+        unpack(_qc_run_record_inputs)
+    output:
+        record = qc_run_record_path()
+    log:
+        log_dir/"qc/qc_run_record/{capture}.log"
+    params:
+        tables = lambda wildcards: {t.file: qc_table_spec(t) for t in qc_tables(per_capture=True)},
+        dictionaries = lambda wildcards: list(QC_DICTIONARIES),
+        parameters = lambda wildcards: qc_run_parameters(),
+        mode = mode,
+        consumer_commit = QC_CONSUMER_COMMIT
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_run_record.py"
+
+
+rule qc_cohort_run_record:
+    """
+    The run record of the cohort: each capture's run_id, commit and digests, and the cohort tables'
+    rows, domains and content digests; and a copy of the column dictionary beside it.
+    """
+    input:
+        records = expand(qc_run_record_path(), capture=captures.index),
+        tables = lambda wildcards: [str(t.path) for t in qc_tables(per_capture=False)],
+        dictionary = str(QC_DICTIONARY)
+    output:
+        record = qc_run_record_path(cohort=True),
+        dictionary = qc_dictionary_copy_path()
+    log:
+        log_dir/"qc/qc_cohort_run_record.log"
+    params:
+        tables = lambda wildcards: {t.file: qc_table_spec(t) for t in qc_tables(per_capture=False)},
+        dictionaries = lambda wildcards: list(QC_DICTIONARIES),
+        parameters = lambda wildcards: qc_run_parameters(),
+        mode = mode,
+        consumer_commit = QC_CONSUMER_COMMIT
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_run_record.py"

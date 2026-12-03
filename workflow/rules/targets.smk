@@ -219,4 +219,6 @@ def qc_targets():
         qc_targets.extend(expand(table.path, capture=captures.index))
     for table in qc_tables(per_capture=False):
         qc_targets.append(table.path)
+    # The run records (run.json) of each capture and of the cohort, which list the tables above
+    qc_targets.extend(qc_run_record_targets())
     return qc_targets

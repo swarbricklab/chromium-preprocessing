@@ -85,3 +85,6 @@ params:
   # Omit the block, or any key in it, to keep the defaults shown below. An unknown key stops the run.
   # qc:
   #   umi-floor: 10             # Gene Expression UMIs at or above which a barcode is a droplet candidate
+  #   provenance:
+  #     consumer-commit: ""     # this repository's commit, written into each run.json
+  #     input-digests: ""       # TSV of capture_id, path (relative to outs.results), digest
