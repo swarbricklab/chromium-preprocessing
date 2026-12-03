@@ -483,7 +483,7 @@ not a table and has no rows in the column dictionary.
 | `consumer_commit` | `params.qc.provenance.consumer-commit`, empty when not set |
 | `capture_id`, `mode` | the capture and `count` or `multi` |
 | `tools.cellranger` | version, chemistry and reference hashes from the molecule file's `metrics_json`, checked against the raw matrix's `software_version` and `chemistry_description` attributes |
-| `parameters` | the UMI floor, whether predemux and BAMs are on, the predemux thresholds when predemux is on, and every further setting a table's rows depend on (for the sequencing-layout tables: the number of leading records and the mitochondrial and ribosomal-DNA contig names; for the droplet table: the gene-set patterns, the number of top genes, the sex markers, and the ambient profile's rank window setting and number of commonest genes) |
+| `parameters` | the UMI floor, whether predemux and BAMs are on, the predemux thresholds when predemux is on, and every further setting a table's rows depend on (for the sequencing-layout tables: the number of leading records and the mitochondrial and ribosomal-DNA contig names; for the droplet table: the gene-set patterns, the number of top genes, the sex markers, and the ambient profile's rank window setting and number of commonest genes; and whether the cell-calling replay is on) |
 | `inputs` | an identity for each kept file the diagnostics read (below) |
 | `tables` | per table: `n_rows`, `domain`, `absent_row_means`, `capture_status` (the capture's value of the status column the table's `QC_TABLES` line names, or `assessed` when it names none) and `sha256` of the decompressed content. Each table's header is checked against the column dictionary before the record is written |
 | `run_id` | the first 16 hex digits of the sha256 of `module`, `units_version`, `capture_id`, `mode`, `tools`, `parameters` and `inputs`, without the skipped keys |
@@ -921,12 +921,66 @@ and digest.
 | Barcodes and UMIs per UMI bin | `summary/umi_bins.preprocessing.tsv` |
 | The ambient profile's rank window per capture: its bounds, the UMIs and ties at both bounds, its mitochondrial and commonest-gene shares | `summary/captures.preprocessing.ambient_rank_window.tsv` |
 | Molecules shared with lane mates (index hopping), per capture and per pair of mates | `summary/captures.preprocessing.index_hopping.tsv`, `summary/capture_pairs.preprocessing.index_hopping.tsv` |
+| Cell Ranger's cell-calling values per capture, where `params.qc.cell-calling.enabled` is true | `summary/captures.preprocessing.cell_calling.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
 
 A cohort copy covers the captures of the run's captures sheet. A capture processed in another output
 folder is not in it, and a run with one capture writes a copy with that capture's rows only.
+
+### Why each barcode was called (`params.qc.cell-calling.enabled`)
+
+Cell Ranger calls cells in two steps and deletes the values behind each call with its run folder.
+The first step (OrdMag in 10x's description) calls every barcode within an order of magnitude of a
+high-ranking barcode. The second step (Cell Ranger's EmptyDrops, which takes another ambient set
+than DropletUtils' `emptyDrops`) builds an ambient profile from the barcodes at a fixed range of UMI
+ranks, tests every other barcode with at least a floor of UMIs against it, and calls those whose
+counts are unlikely under the profile. With `params.qc.cell-calling.enabled: true` (default false,
+and `params.extras.qc` on), the rule `qc_cell_calling` gets these values back from the kept raw
+matrix. It runs Cell Ranger's own cell-calling stage (`FILTER_BARCODES`) again, under the Python
+that ships with Cell Ranger and with the install's `env.json` applied, in one fresh process per
+capture. The stage's helpers are wrapped only to copy what they return, so no cell-calling logic is
+written in this module.
+
+- `summary/qc/<capture>/droplets.preprocessing.cell_calling.tsv.gz` has one row per barcode either
+  step considered: the first step's cells, the second step's candidates and the barcodes of the
+  ambient profile. A row gives the barcode's Gene Expression UMIs, the step that called it or
+  `not_called`, and for a candidate its log-likelihood under the ambient profile, its P value and its
+  adjusted P value. A barcode neither step considered has no row. Ambient barcodes can hold fewer UMIs
+  than `params.qc.umi-floor`.
+- `summary/qc/<capture>/captures.preprocessing.cell_calling.tsv` has one row: the status, the
+  chemistry, the ambient ranks, the false discovery rate, the first step's estimate and cutoff, the
+  second step's floors, the barcodes the first step called and the second step tested and called,
+  the barcodes a raised floor kept from the test, and the smallest P value the test can give. Every
+  capture's row is also in the cohort copy, `summary/captures.preprocessing.cell_calling.tsv`.
+
+The rule is optional because it runs Cell Ranger internals. It replays Cell Ranger 9.0.1 only, and only
+where these preconditions hold, read from the run's own records:
+
+- the raw matrix and the molecule file were written by `cellranger-9.0.1`;
+- Gene Expression is the only library type and feature type;
+- the run is `cellranger count` with one GEM group (a multi capture is not replayed);
+- the library has no target set and no probe barcode;
+- the run was given no forced and no expected cell count (`force-cells`, `expect-cells`);
+- the hashes in `<ref.gene-expression>/reference.json` equal those the run recorded;
+- the reference and the matrix's genes hold one genome;
+- the Cell Ranger on `PATH` is `cellranger-9.0.1`.
+
+A capture that fails one gets an empty droplet table and a capture row with the status
+`precondition_not_met`, the precondition named in `cell_calling_failed_precondition` and every value
+empty. After the replay the rule stops, and writes nothing, unless the replay's cells equal Cell
+Ranger's filtered barcode list in content. So every capture with the status `assessed` carries the
+run's own calls. The replay gave the kept cells in the kept order for each of the ten count captures
+it was checked on (the three of the test fixture and seven of one cohort: 3' v2, 3' v3 and 5'
+chemistries, 568 to 40,902 cells); for any other capture the built-in check is the evidence, and it
+compares the cells only.
+
+The rule loads the Cell Ranger environment module of the Cell Ranger rules
+(`cellranger/<modules.cellranger>`, so run with `--use-envmodules`) and takes the install of the
+`cellranger` on `PATH`. The install's `env.json` matters: it sets `NPY_DISABLE_CPU_FEATURES=AVX512F`,
+which selects numpy's sort, and the second step takes its ambient barcodes from an unstable sort by
+UMIs, where thousands of barcodes can tie. Nothing is written into the install.
 
 ### References
 
@@ -953,6 +1007,8 @@ says whether the module runs it, re-implements it with a check against it, or fo
   profile of a capture's ambient RNA; it is not run, and its soup of 1 to 99 UMIs is not used.
 - DropletUtils 1.26.0 `barcodeRanks` (Lun and colleagues 2019): the capture table's knee and
   inflection re-implement it in Python, checked against it in R on 25 curves.
+- Cell Ranger 9.0.1's cell-calling stage (`FILTER_BARCODES`): the cell-calling values run it again,
+  with Cell Ranger's own Python, and write nothing unless its cells equal the kept cells.
 
 ## Tests
 

@@ -45,6 +45,7 @@ REFUSED = [
     {"soup-rank-window": {"first-rank": 45001, "last-rank": 90000}},
     {"ambient-rank-window": {"first-rank": 45001, "last-rank": 90000}},
     {"ambient": {"rank-window": None}},
+    {"cell-calling": True},
 ]
 
 

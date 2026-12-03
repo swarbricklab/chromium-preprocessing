@@ -160,3 +160,7 @@ set-resources:
         threads: "1"
         mem: "1GB"  # measured 64 MB peak and 0.4 s of CPU per table stacking 20 captures' parts; a local rule
         runtime: "10m"
+    qc_cell_calling:
+        threads: "1"
+        mem: "16GB"  # measured 12.7 GB peak and 10 to 15 min of CPU (two runs) on a raw matrix of 3.1 million barcodes with 38,813 second-step candidates
+        runtime: "40m"

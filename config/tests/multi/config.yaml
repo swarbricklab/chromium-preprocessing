@@ -54,3 +54,7 @@ params:
     min-umi-count: 500 # Integer value
     max-mito: -1 # Percentage, whole or fractional (0 - 100 inclusive)
     mito-pattern: "^MT-" # String value (for mice: "^mt-")
+  # A multi capture is not replayed: the cell-calling table records the precondition it fails
+  qc:
+    cell-calling:
+      enabled: true

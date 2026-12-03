@@ -140,6 +140,17 @@
                 }
               },
               "additionalProperties": false
+            },
+            "cell-calling": {
+              "type": "object",
+              "description": "The replay of Cell Ranger's own cell calling.",
+              "properties": {
+                "enabled": {
+                  "description": "Replay Cell Ranger's own cell calling on the kept raw matrix and write why each barcode was called. Runs Cell Ranger's code from the Cell Ranger environment module, and gives values only for runs that meet the replay's preconditions (Cell Ranger 9.0.1, a Gene Expression count run, no forced or expected cell count); other runs get the status precondition_not_met.",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false
