@@ -69,14 +69,19 @@
                     "minimum": 0
                   },
                   "chrY-min-cp10k": {
-                    "description": "chrY panel CP10K at/above which chrY is considered present.",
+                    "description": "chrY panel CP10K at or above which chrY is supported, when it also holds min-marker-umis UMIs.",
                     "type": "number",
                     "minimum": 0
                   },
                   "xist-min-cp10k": {
-                    "description": "XIST CP10K at/above which XIST is considered present.",
+                    "description": "XIST CP10K at or above which XIST is supported, when it also holds min-marker-umis UMIs.",
                     "type": "number",
                     "minimum": 0
+                  },
+                  "min-marker-umis": {
+                    "description": "Marker UMIs a side (chrY panel or XIST) needs, on top of its CP10K test, to count as supported. Default 2.",
+                    "type": "integer",
+                    "minimum": 1
                   },
                   "chrY-markers": {
                     "description": "Comma-separated chrY-unique gene symbols.",
