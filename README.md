@@ -333,30 +333,57 @@ axis orthogonal to genotype clustering, so the call helps diagnose a male PBMC
 spike-in that souporcell/freemuxlet miss when its cell fraction is tiny, and QCs
 every demux run.
 
-`sex_call` has five classes, deliberately keeping *conflict* and *no evidence*
-distinct (they mean opposite things):
+Each side, the chrY panel and XIST, is **supported** when it passes two tests:
 
-| class | meaning |
-|-------|---------|
-| `male` | chrY panel detected, XIST not |
-| `female` | XIST detected, chrY panel not |
-| `ambiguous` | **both** detected — conflict / likely cross-sex doublet |
-| `no_signal` | callable depth but **neither** detected (XIST/chrY dropout) |
-| `low_quality` | too shallow to sex-type (below the min UMI / gene depth) |
+- its counts per 10,000 UMIs (CP10K) reach `chrY-min-cp10k` or `xist-min-cp10k` (default 1.0);
+- it holds `min-marker-umis` UMIs or more (default 2, the same for both sides).
 
-`no_signal` is usually the largest non-female class and is a *capture* limit, not a
-tuning knob: XIST is a single lncRNA and the chrY panel is small, so shallow cells
-often carry no sex-informative molecules at all (thresholds can't recover what was
-never captured). `ambiguous` is the small, informative doublet-conflict class. For a
-per-donor sex verdict, aggregate the confident `male`/`female` calls over a demux
-group rather than reading per-cell classes directly.
+The first test alone is met by one UMI in a cell of 10,000 UMIs or fewer. The first row
+below that applies sets `sex_marker_evidence`, and `sex_call` follows from it:
+
+| # | Test | `sex_marker_evidence` | `sex_call` |
+|---|------|-----------------------|------------|
+| 1 | Both sides supported | `mixed_marker_signal` | `ambiguous` (likely a cross-sex doublet) |
+| 2 | chrY supported | `y_supported` | `male` |
+| 3 | XIST supported | `xist_supported` | `female` |
+| 4 | Any marker UMI | `low_support` | `low_support` |
+| 5 | No marker UMI | `no_signal` | `no_signal` |
+
+A cell under `min-umi` UMIs or `min-genes` genes is too shallow to call. Its `sex_call` is
+`low_quality`, and its `sex_marker_evidence` is still written.
+
+Worked cases with the defaults (chrY UMIs are summed over the panel). The last column
+gives the call with `min-marker-umis: 1`, where a side is supported on its CP10K test
+alone as long as that threshold is above 0:
+
+| chrY UMIs | XIST UMIs | Cell UMIs | Row | `sex_marker_evidence` | `sex_call` | With 1 |
+|-----------|-----------|-----------|-----|-----------------------|------------|--------|
+| 1 | 0 | 5,000 | 4 | `low_support` | `low_support` | `male` |
+| 0 | 1 | 5,000 | 4 | `low_support` | `low_support` | `female` |
+| 2 | 1 | 5,000 | 2 | `y_supported` | `male` | `ambiguous` |
+| 1 | 2 | 5,000 | 3 | `xist_supported` | `female` | `ambiguous` |
+| 1 | 1 | 5,000 | 4 | `low_support` | `low_support` | `ambiguous` |
+| 2 | 2 | 5,000 | 1 | `mixed_marker_signal` | `ambiguous` | `ambiguous` |
+| 0 | 0 | 5,000 | 5 | `no_signal` | `no_signal` | `no_signal` |
+| 2 | 0 | 30,000 | 4 | `low_support` | `low_support` | `low_support` |
+
+In the last row the two chrY UMIs make 0.67 per 10,000, under 1.0, so chrY is not
+supported at any `min-marker-umis`.
+
+`low_support` and `no_signal` cells carry too few marker molecules to call: XIST is a
+single lncRNA and the chrY panel is small, so shallow cells often carry one marker
+molecule or none. One marker UMI can also be a stray molecule from a cell of the other sex
+in the same pool, so one UMI does not support a side. For a per-donor sex verdict,
+aggregate the `male` and `female` calls over a demux group rather than reading per-cell
+classes directly.
 
 Columns: `barcode, capture_id, chrY_counts, chrY_score, xist_counts, xist_score,
-n_umi, n_genes, sex_score, sex_call, confidence`. `chrY_score`/`xist_score` are
-`log1p(CP10K)` module scores; `sex_score = chrY_score - xist_score` (>0 male-leaning,
-<0 female-leaning); `confidence` is the margin `|sex_score|`. The raw counts and
-continuous scores are kept so thresholds can be re-tuned per use — strict for spike-in
-removal, lenient for QC.
+n_umi, n_genes, sex_score, sex_call, confidence, sex_marker_evidence`. `chrY_score` and
+`xist_score` are `log1p(CP10K)` module scores, and `sex_score = chrY_score - xist_score`
+(above 0 leans male, below 0 leans female). `confidence` is the margin `|sex_score|`: a
+score, not a probability, and `NA` for a `low_quality` cell. The raw counts and the
+continuous scores are kept so a reader can apply another rule, such as a looser one for a
+pool whose donors are all one sex.
 
 Thresholds are optional config under `params.predemux.sex.*` (see the
 [template](config/templates/count/config.yaml)); omitting the block uses built-in

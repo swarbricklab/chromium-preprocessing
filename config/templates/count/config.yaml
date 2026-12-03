@@ -74,7 +74,8 @@ params:
     # sex:
     #   min-umi: 200            # cells below this are 'low_quality'
     #   min-genes: 100          # cells below this are 'low_quality'
-    #   chrY-min-cp10k: 1.0     # chrY panel CP10K >= this => chrY present
-    #   xist-min-cp10k: 1.0     # XIST CP10K >= this => XIST present
+    #   chrY-min-cp10k: 1.0     # chrY is supported when its CP10K >= this
+    #   xist-min-cp10k: 1.0     # XIST is supported when its CP10K >= this
+    #   min-marker-umis: 2      # ... and it holds >= this many UMIs (both sides)
     #   chrY-markers: "RPS4Y1,DDX3Y,UTY,USP9Y,EIF1AY,KDM5D"
     #   xist-gene: "XIST"       # for mice: "Xist"
