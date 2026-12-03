@@ -927,6 +927,7 @@ and digest.
 | Short cDNA per capture: the deep and shallow cells' TSO shares and the preparation index | `summary/captures.preprocessing.short_cdna.tsv` |
 | Reads per read class over each capture | `summary/read_classes.preprocessing.tsv` |
 | The FASTQ set per capture: files by format and the read counts | `summary/captures.preprocessing.fastq.tsv` |
+| Satellite barcodes and their molecules per UMI bin | `summary/umi_bins.preprocessing.satellites.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
@@ -1236,6 +1237,85 @@ none and 16 a size estimate. A comparison with Cell Ranger's count needs
 `params.qc.fastq.full-count: true` where the files are gzip. The read counts a sequencing facility
 delivers are not read here; joining them to these tables is the consumer's.
 
+### Satellites
+
+A bead whose barcode oligo carries a synthesis error, or a PCR or sequencing artefact, can put some
+of a cell's molecules under a second barcode, which Cell Ranger then counts as a droplet of its own:
+a satellite barcode of the cell. No single term names it: the Drop-seq tools call such a bead's
+error a barcode synthesis error (`DetectBeadSynthesisErrors`), and Lareau and colleagues (2020,
+doi:10.1038/s41467-020-14667-5, in chromatin data) call the several barcodes of one bead barcode
+multiplets. A molecule keeps its gene and UMI when its barcode changes. The rule `qc_satellites` (in
+`workflow/envs/qc.yaml`) takes every Gene Expression molecule of each barcode that Cell Ranger did
+not call, finds the called cells that hold a molecule of the same gene and UMI, and sorts each such
+pair by how the two barcode sequences relate:
+
+| Relation | The two barcodes |
+|----------|------------------|
+| `two_substitutions` | differ at exactly two positions (Hamming distance 2) |
+| `second_block` | share the last nine bases (the block next to the UMI), not the first seven |
+| `first_block` | share the first seven bases, not the last nine |
+| other | none of these |
+
+A molecule takes the first relation in that order that any cell holding it has. A relation traces a
+molecule to a cell only where chance rarely gives it. A UMI of L bases has 4^L values (16.8 million
+at 12 bases, 1.05 million at 10). A barcode has about 33 whitelist barcodes two substitutions away on
+the 3' v3 list (about 14 on the 3' v2 list), each sharing one of its blocks, while it shares its
+second block with 959 barcodes and its first block with 3,839,
+so in a capture of thousands of cells a few cells share its second block and some 10 to 25 its
+first, and those cells repeat a gene and UMI by chance more often. So:
+
+| Relation | Traces a molecule |
+|----------|-------------------|
+| `two_substitutions` | always |
+| `second_block` | with UMIs of 12 bases or more (`block_relations_status` `second_block_counted`); reported with shorter ones (`reported`) |
+| `first_block` | never; reported |
+| other | never |
+
+A null measures chance: the same search with each uncalled molecule's UMI read backwards, given for
+each relation in the bin table. A UMI that reads the same backwards is left out of the null, since
+its reversal is itself.
+
+The block relations need a whitelist built as every pairing of a seven-base first block with a
+nine-base second block. Two of Cell Ranger 9.0.1's lists are: `3M-february-2018` (3' v3 and v3.1,
+960 first blocks and 3,840 second blocks) and `737K-august-2016` (3' v2 and 5' v2, 480 and 1,536).
+For any other whitelist `block_relations_status` is `not_assessed`: the block columns are empty and a
+molecule shared under such a pair counts as other.
+
+It writes two tables per capture:
+
+- `summary/qc/<capture>/droplets.preprocessing.satellites.tsv.gz`: one row per uncalled droplet
+  candidate (a barcode with at least `params.qc.umi-floor` Gene Expression UMIs that Cell Ranger did
+  not call), the same barcodes as the droplet table's uncalled rows. It gives the molecules searched,
+  the molecules shared under each relation, the molecules traced and the share they make, the null's
+  count, the called cells that hold a traced molecule, and `source_barcode`: the cell that holds most
+  of them (on a tie the barcode first in C order), with `satellite_route`, the molecules it holds and
+  the reads each side gives them. Example: a barcode of 40 molecules of which 12 are also molecules
+  of a called cell two substitutions away, and one of an unrelated cell, reads
+  `n_molecules_traced` 12, `share_molecules_traced` 0.3, `satellite_route` `two_substitutions`,
+  `n_molecules_shared_other_barcode` 1. A barcode with nothing traced reads `satellite_route` `none`
+  and an empty `source_barcode`.
+- `summary/qc/<capture>/umi_bins.preprocessing.satellites.tsv`: one row per bin of
+  `umi_bins.preprocessing` from 1 UMI up, over the uncalled barcodes, the bins below the floor
+  included: barcodes by the route of their source and with none, molecules by relation with the
+  null for each, traced and untraced shares, the barcodes with at least half their molecules traced
+  (a summary for comparing captures, not a cut point), and the UMI length. Every capture's
+  rows are also in the cohort copy, `summary/umi_bins.preprocessing.satellites.tsv`.
+
+No cut point is set and no barcode is removed. `source_barcode` names a source as soon as one molecule
+traces; `share_molecules_traced` and the null say how much of the barcode that is.
+
+What the molecule file cannot show:
+
+- A bead oligo with one base deleted or inserted shifts the UMI as well as the barcode, so its
+  molecules carry another UMI than the source's. Those satellites are found only from the raw barcode
+  and UMI of each read in the BAM, which this rule does not read.
+- Cell Ranger corrects a barcode one substitution from a cell to the cell, so a satellite barcode
+  one substitution away is not a separate barcode.
+- The relations use the barcode sequences only. A pair of cells whose barcodes relate by chance is
+  not told apart from a satellite barcode, which the null bounds.
+- Every Gene Expression molecule of the capture is read in two passes over the molecule file.
+  Memory follows the uncalled barcodes' molecules (about 60 bytes each at the peak), not the file.
+
 ### References
 
 A table that follows a published tool says so in its section. Each line below names the tool and
@@ -1268,6 +1348,8 @@ says whether the module runs it, re-implements it with a check against it, or fo
   is not run.
 - Picard MarkDuplicates: the read class `putative_optical_duplicate` borrows its optical-duplicate
   distance for patterned flow cells and follows it loosely; Picard is not run.
+- Drop-seq tools `DetectBeadSynthesisErrors` (Drop-seq cookbook): the satellite barcodes follow its
+  bead synthesis errors loosely; the tools are not run.
 
 ## Tests
 

@@ -171,3 +171,7 @@ set-resources:
     qc_fastq_set:
         threads: "1"
         mem: "1GB"  # measured at most 110 MB peak; about 6 s of CPU per capture (user and system, in a run of 20 captures) sampling 12 to 48 FASTQ files; 140 and 314 s of user CPU with the full count of sets of 9.7 and 58.8 GB
+    qc_satellites:
+        threads: "1"
+        mem: "8GB"  # measured 5.0 GB peak and 327 s of CPU on a molecule file of 343 million Gene Expression molecules, 80 million of them in uncalled barcodes (about 60 bytes per uncalled molecule); 0.9 to 2.6 GB and 7 to 193 s on five files with 4.4 to 24 million molecules in uncalled barcodes
+        runtime: "60m"
