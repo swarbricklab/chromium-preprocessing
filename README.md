@@ -848,6 +848,86 @@ What the profile cannot tell:
 The run record lists the window setting and the number of commonest genes under `parameters`
 (`ambient_rank_window`, `ambient_commonest_genes`).
 
+### Capture table and cohort copies
+
+`summary/qc/<capture>/captures.preprocessing.tsv` (rule `qc_captures`) holds one row per capture of
+values the module can measure and no other table holds. Its key is `capture_id`, so it joins any
+other per-capture record on that column.
+
+| Columns | From |
+|---------|------|
+| `cellranger_mode`, `cellranger_version`, `chemistry_name`, `chemistry_description`, `chemistry_barcode_length`, `chemistry_umi_length`, `reference_genomes`, `is_introns_included` | the molecule file's `metrics_json` (the Gene Expression chemistry of `chemistry_defs`) and the raw matrix, as the run record reads them |
+| `n_raw_matrix_barcodes`, `n_barcodes_with_gex_umi`, `n_barcodes_at_or_above_umi_floor`, `n_cellranger_cells`, `n_predemux_cells`, `n_droplet_candidates` | the raw matrix, Cell Ranger's filtered barcode list and the predemux list; the candidates are the droplet table's rows, counted from the same inputs |
+| `n_umi_at_knee`, `knee_umi_rank`, `n_umi_at_inflection`, `inflection_umi_rank`, `rank_curve_bend_log10` | the curve of Gene Expression UMIs against rank over every barcode of the raw matrix (the rank curve, the barcode rank plot of Cell Ranger's web summary) |
+| `second_step_umi_floor_from_ranks` | the same curve, at the first rank Cell Ranger 9.0.1 takes as ambient for the chemistry |
+| `share_reads_with_tso`, `share_reads_low_support_umi`, `share_reads_corrected_barcode`, `share_index1_bases_q30`, `share_index2_bases_q30` | the web summary's hidden diagnostics block, copied (Cell Ranger's `tso_frac`, `low_support_umi_reads_frac`, `corrected_bc_frac`, `i1_bases_with_q30_frac`, `i2_bases_with_q30_frac`) |
+| `raw_matrix_path` | the raw matrix the row was computed from, relative to `outs.results` |
+
+Every UMI is a Gene Expression UMI. A rank is 1 plus the number of barcodes with more UMIs, as the
+droplet table's `umi_rank`, so no value depends on how tied barcodes are ordered. The values of the
+rank curve are defined so that a reader can recompute them:
+
+- The knee and the inflection are those of DropletUtils 1.26.0 `barcodeRanks()` with its defaults,
+  computed in Python. Each distinct total above 100 UMIs is a point at log10 of its barcodes' mean
+  rank and log10 of the total. Leaving out the slopes of the points with a mean rank of 50 or
+  better, the inflection is the point that starts the steepest slope between neighbouring points
+  (the right edge), and the left edge starts the flattest slope before it.
+- The knee is the point of least signed curvature of R's `smooth.spline()` with 20 degrees of
+  freedom fitted from the left edge to the right edge. The module repeats R's fit: its knots, its
+  penalty and its search for the smoothing parameter. Checked against DropletUtils 1.26.0 in R on
+  25 curves: the inflection was equal in all 25 and the knee in 24; in the other the knee was the
+  neighbouring point, where the two fitted curvatures differ by 2 parts in 10 million.
+- `barcodeRanks()` gives a knee for every curve. `rank_curve_bend_log10`, a module value, says how
+  far the curve bends between the two edges: the largest distance, in log10 UMIs, by which a point
+  lies above the straight line joining the edges. Near 0 the curve is close to straight in log-log
+  and its knee says little.
+- Barcodes with 100 UMIs or fewer are left out of the curve. Where a plateau of ambient-rich barcodes
+  lies above 100 UMIs, the edges can span it, and the knee and the inflection then mark the
+  plateau's bend and its fall rather than the cells'.
+- Cell Ranger 9.0.1 takes as ambient the barcodes ranked 45,001 to 90,000 by UMIs, called cells
+  included (80,001 to 160,000 for the HT, 3' v4 and 5' v3 chemistries, 4,501 to 9,000 for 3' v3
+  LT). Its second cell-calling step tests only uncalled barcodes with at least max(500, 1 + the
+  largest count in that window) UMIs. The largest count is the count at the window's first rank, so
+  `second_step_umi_floor_from_ranks` follows from the curve alone, whatever order tied barcodes
+  take, and always from Cell Ranger's window for the chemistry, whatever
+  `params.qc.ambient.rank-window` sets for the ambient profile. `second_step_umi_floor_status` says
+  `precondition_not_met` for another Cell Ranger version, a chemistry with probe or OCM barcodes,
+  more than one genome or GEM group, or a forced cell count, which skips that step.
+
+The web-summary values sit at `summary.diagnostics` of the page's data object in a count run and at
+the top level of the data object in a multi run's per-sample page; both are read, and a page without
+the block gives empty values with `unavailable_in_source_run`. In multi the values are those of the
+Gene Expression library. Two of them are easily misread:
+
+- `share_reads_low_support_umi` is not a chimera rate. Cell Ranger drops a read when its barcode and
+  UMI also sit on another gene with more reads, which two molecules of one cell that drew the same
+  UMI give as well as a chimera. With 10-base UMIs (3' v2, 5') chance repeats are about half of it
+  or more.
+- `share_reads_with_tso` mixes the library preparation with the RNA, so only a contrast within a
+  capture, or between sister captures prepared together, reads as RNA.
+
+Every per-capture table whose unit has few rows per capture also gets a cohort copy: every
+capture's rows, in key order, in `<results>/summary/` under the same file name and with the same
+columns, built by `qc_cohort_copy`. A table opts in by the unit at the start of its file name,
+listed in `QC_COHORT_COPY_UNITS` in `qc.smk`. The per-barcode and per-gene tables (`droplets.*`,
+`genes.*`) have no copy. The cohort run record (`summary/qc/run.json`) lists each copy with its rows
+and digest.
+
+| To read, for every capture of the run | Open |
+|---------------------------------------|------|
+| One row of values per capture (this table) | `summary/captures.preprocessing.tsv` |
+| Flow cells, lanes, read length and BAM index shares per capture | `summary/captures.preprocessing.sequencing.tsv` |
+| Read groups | `summary/read_groups.preprocessing.tsv` |
+| Barcodes and UMIs per UMI bin | `summary/umi_bins.preprocessing.tsv` |
+| The ambient profile's rank window per capture: its bounds, the UMIs and ties at both bounds, its mitochondrial and commonest-gene shares | `summary/captures.preprocessing.ambient_rank_window.tsv` |
+| Molecules shared with lane mates (index hopping), per capture and per pair of mates | `summary/captures.preprocessing.index_hopping.tsv`, `summary/capture_pairs.preprocessing.index_hopping.tsv` |
+| Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
+| Per barcode, and per gene of the ambient profile | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz` and `genes.preprocessing.ambient_rank_window.tsv.gz`, one file per capture |
+| What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
+
+A cohort copy covers the captures of the run's captures sheet. A capture processed in another output
+folder is not in it, and a run with one capture writes a copy with that capture's rows only.
+
 ### References
 
 A table that follows a published tool says so in its section. Each line below names the tool and
@@ -871,6 +951,8 @@ says whether the module runs it, re-implements it with a check against it, or fo
   in place of its barcodes of 100 UMIs or fewer.
 - SoupX (Young and Behjati 2020, doi:10.1093/gigascience/giaa151): followed loosely, for a soup
   profile of a capture's ambient RNA; it is not run, and its soup of 1 to 99 UMIs is not used.
+- DropletUtils 1.26.0 `barcodeRanks` (Lun and colleagues 2019): the capture table's knee and
+  inflection re-implement it in Python, checked against it in R on 25 curves.
 
 ## Tests
 

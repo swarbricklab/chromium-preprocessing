@@ -58,6 +58,8 @@ jobs:
           python .tests/unit/test_qc_index_hopping.py
           python .tests/unit/test_qc_gene_shares.py
           python .tests/unit/test_qc_ambient.py
+          python .tests/unit/test_qc_captures.py
+          python .tests/unit/test_qc_cohort_copy.py
           python .tests/unit/test_qc_settings.py
 
       # The workflow profile is YTE-templated and reads $WORKFLOW_ROOT; the

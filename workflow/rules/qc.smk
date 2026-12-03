@@ -236,11 +236,13 @@ class QcTable(
             "enabled",
             "per_capture",
             "capture_status",
+            "copy_of",
         ),
         defaults=(
             True,  # enabled
             True,  # per_capture
             None,  # capture_status
+            None,  # copy_of
         ),
     )
 ):
@@ -249,6 +251,8 @@ class QcTable(
     it covers; absent_row_means: what a key of its domain with no row means (QC_ABSENT_ROW_MEANS);
     enabled: whether this run builds it; per_capture: one file per capture (True) or
     one for the cohort (False).
+    copy_of: for a cohort table that only stacks the rows of a per-capture table, that table's
+    QcTable (it shares that table's file name and column dictionary rows), else None.
     capture_status: "<table>.<column>", the status column of a table with one row per capture whose
     word is the capture's status for this table (the run record lists it), or None when the table
     is assessed whenever it is built.
@@ -310,13 +314,15 @@ QC_TABLES = [
     # one row per capture.
     QcTable("genes.preprocessing.ambient_rank_window.tsv.gz", rule="qc_droplets", domain="gene_expression_genes_of_assessed_profiles", absent_row_means="outside_domain", capture_status="captures.preprocessing.ambient_rank_window.ambient_rank_window_profile_status"),
     QcTable("captures.preprocessing.ambient_rank_window.tsv", rule="qc_droplets", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.ambient_rank_window.ambient_rank_window_profile_status"),
+    QcTable("captures.preprocessing.tsv", rule="qc_captures", domain="capture", absent_row_means="not_applicable"),
 ]
 
 
 def qc_table(name):
-    """The registered table of this name (the dictionary name, without .tsv or .tsv.gz)."""
+    """The registered table of this name (the dictionary name, without .tsv or .tsv.gz), not a
+    cohort copy of it."""
     for table in QC_TABLES:
-        if table.name == name:
+        if table.name == name and table.copy_of is None:
             return table
     raise WorkflowError("Diagnostics table {} is not registered in QC_TABLES".format(name))
 
@@ -324,7 +330,8 @@ def qc_table(name):
 def qc_tables(per_capture=True):
     """
     Tables this run builds, per capture (default) or for the cohort, in registry order. Checks
-    that each has rows in the column dictionary written by its rule.
+    that each has rows in the column dictionary written by its rule (for a copy, by the rule of
+    the table it copies).
     """
     tables = [t for t in QC_TABLES if t.enabled and t.per_capture == per_capture]
     for table in tables:
@@ -335,10 +342,11 @@ def qc_tables(per_capture=True):
                 )
             )
         writers = {r["written_by"] for r in qc_dictionary_rows(table.name)}
-        if writers != {table.rule}:
+        writer = table.copy_of.rule if table.copy_of is not None else table.rule
+        if writers != {writer}:
             raise WorkflowError(
                 "Table {}: written_by in {} is {}, ".format(table.name, QC_DICTIONARY, sorted(writers)) +
-                f"the registry says {table.rule}"
+                "the registry says {}".format(writer)
             )
     return tables
 
@@ -753,3 +761,106 @@ rule qc_index_hopping:
         "../envs/qc.yaml"
     script:
         "../scripts/qc_index_hopping.py"
+
+
+# --- Capture table and cohort copies ------------------------------------------------------------
+# captures.preprocessing.tsv: one row per capture of values no other table holds. Every per-capture
+# table whose unit has few rows per capture also gets a cohort copy in <results>/summary/.
+
+
+rule qc_captures:
+    """
+    One row per capture: the mode, Cell Ranger's version, chemistry and reference as the kept
+    files record them; barcodes of the raw matrix, with a Gene Expression UMI, at or above the UMI
+    floor, Cell Ranger's cells, the predemux list and the droplet candidates; the knee and the
+    inflection of the rank curve; the floor of Cell Ranger 9.0.1's second cell-calling step; the
+    web summary's hidden diagnostics values; and the raw matrix's path relative to the results
+    folder.
+    """
+    input:
+        raw_matrix = qc_input("raw_matrix"),
+        molecule_info = qc_input("molecule_info"),
+        cell_barcodes = qc_input("cell_barcodes"),
+        predemux_barcodes = qc_input("predemux_barcodes"),
+        web_summary = qc_input("web_summary")
+    output:
+        table = qc_table("captures.preprocessing").path
+    log:
+        log_dir/"qc/qc_captures/{capture}.log"
+    params:
+        umi_floor = QC_UMI_FLOOR,
+        mode = mode
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_captures.py"
+
+
+# Cohort copies. A per-capture table gets a copy, <results>/summary/<its file name> with every
+# capture's rows in key order, when its unit (the part of its file name before ".preprocessing")
+# is listed here: units with a few rows per capture. The per-barcode and per-gene units (droplets,
+# genes) are not listed. A table opts in by its unit alone, so a later
+# captures.preprocessing.<topic>.tsv or capture_pairs.preprocessing.<topic>.tsv registered in
+# QC_TABLES (the list at the top of this file) gets its copy with no change here. Each copy is
+# registered in QC_TABLES with copy_of set, so qc_targets() asks for it and the cohort run record
+# lists it with its rows and digest. A cohort table of its own (lane_mates) is not a copy.
+QC_COHORT_COPY_UNITS = ("captures", "capture_pairs", "read_groups", "umi_bins")
+
+
+def _qc_cohort_copies():
+    """A cohort copy for each registered per-capture table of a unit in QC_COHORT_COPY_UNITS."""
+    cohort_files = {t.file for t in QC_TABLES if not t.per_capture}
+    copies = []
+    for table in QC_TABLES:
+        unit = table.file.split(".preprocessing")[0]
+        if not table.per_capture or unit not in QC_COHORT_COPY_UNITS:
+            continue
+        if table.file in cohort_files:
+            raise WorkflowError(
+                "{} is registered as a cohort table and would also be a cohort copy".format(table.file)
+            )
+        copies.append(
+            QcTable(
+                table.file, rule="qc_cohort_copy", domain=table.domain, enabled=table.enabled,
+                absent_row_means=table.absent_row_means,
+                capture_status=table.capture_status,
+                per_capture=False, copy_of=table,
+            )
+        )
+    return copies
+
+
+QC_TABLES.extend(_qc_cohort_copies())
+
+
+def _qc_cohort_copy_parts(wildcards):
+    """Every capture's part of the table a cohort copy stacks."""
+    for table in qc_tables(per_capture=False):
+        if table.copy_of is not None and table.file == wildcards.qc_cohort_copy:
+            return expand(table.copy_of.path, capture=captures.index)
+    raise WorkflowError(
+        "{} is not a cohort copy this run builds".format(wildcards.qc_cohort_copy)
+    )
+
+
+localrules:
+    qc_cohort_copy,
+
+
+rule qc_cohort_copy:
+    """
+    The cohort copy of a small per-capture table: every capture's rows in key order, in
+    <results>/summary/ under the same file name and with the same columns.
+    """
+    input:
+        parts = _qc_cohort_copy_parts
+    output:
+        table = qc_dir(cohort=True) / "{qc_cohort_copy}"
+    log:
+        log_dir/"qc/qc_cohort_copy/{qc_cohort_copy}.log"
+    wildcard_constraints:
+        qc_cohort_copy = "|".join(re.escape(t.file) for t in QC_TABLES if t.copy_of is not None)
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_cohort_copy.py"
