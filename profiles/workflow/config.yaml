@@ -180,8 +180,8 @@ set-resources:
         queue: "normalsr"
     qc_bam_pass:
         threads: "4"  # processes at once; keep equal to the rule's threads
-        mem: "16GB"  # measured, every accumulator on: 9.3 GB summed proportional set size with 8 processes on a BAM of 374 million records and 14,055 cells; 5.2 GB with 4 processes on two BAMs of 1.94 billion records before the satellite edits were added, not measured with them
-        runtime: "3h"  # measured, every accumulator on: 78 min of wall time and 298 min of CPU with 4 processes on 1.94 billion records, bound by the unplaced chunk of 850 million records (before the satellite edits); 85 min of CPU on 374 million with them, 64 min without on a faster node
+        mem: "24GB"  # 16 GB ran out on a BAM of 1.94 billion records and 30,261 cells (each of the 4 chunk processes peaked at 2.7 GB beside the parent's raw barcode list of 3.6 million and 5.3 million satellite edits); earlier: 9.3 GB summed proportional set size with 8 processes on 374 million records and 14,055 cells
+        runtime: "5h"  # with every accumulator and putative-optical-duplicates on, about 19.6 microseconds of CPU per record (2,450 s for chr1's 124.7 million): 1.94 billion records take about 2.7 h with 4 processes. Earlier, every accumulator on: 78 min of wall time and 298 min of CPU with 4 processes on 1.94 billion records, bound by the unplaced chunk of 850 million records (before the satellite edits); 85 min of CPU on 374 million with them, 64 min without on a faster node
         queue: "normalsr"
     qc_fastq_set:
         threads: "1"
