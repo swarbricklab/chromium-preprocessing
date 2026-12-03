@@ -74,6 +74,9 @@ QC_DEFAULTS = {
         # The mismatch table's screen contigs: chr19 carries no immunoglobulin or T-cell receptor
         # locus.
         "mismatch-contigs": ["chr19"],
+        # Interval sets of the read classes of kind overlaps_intervals, by name: no default, since a
+        # reference GTF may not hold the genes (mitochondrial_rrna takes the set of that name).
+        "read-class-intervals": {},
     },
     "ambient": {
         # auto: the ranks Cell Ranger 9.0.1 takes as ambient for the capture's chemistry, which
@@ -90,6 +93,10 @@ QC_DEFAULTS = {
     "bam-pass": {
         "enabled": True,
         "read-floor": 10,
+        "read-classes": {
+            "enabled": True,
+            "putative-optical-duplicates": False,
+        },
     },
 }
 # Numbers that fix what a column means or how a file is sampled. They are module constants and not
@@ -135,6 +142,7 @@ QC_CREATE_BAM = bool(config["params"]["gene-expression"].get("create-bam", True)
 QC_UMI_FLOOR = int(QC_SETTINGS["umi-floor"])
 QC_CELL_CALLING = bool(QC_SETTINGS["cell-calling"]["enabled"])
 QC_BAM_PASS = bool(QC_SETTINGS["bam-pass"]["enabled"])
+QC_READ_CLASSES = QC_BAM_PASS and bool(QC_SETTINGS["bam-pass"]["read-classes"]["enabled"])
 # The Cell Ranger module of the Cell Ranger rules. Not an f-string inside envmodules: Snakemake 7.32.4
 # on Python 3.12 splits one there into two module names.
 QC_CELLRANGER_MODULE = "cellranger/{}".format(config["modules"]["cellranger"])
@@ -344,6 +352,8 @@ QC_TABLES = [
     QcTable("droplets.preprocessing.run_split.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor_by_gene_expression_flowcell", absent_row_means="outside_domain", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
     QcTable("droplets.preprocessing.short_cdna.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor_of_three_prime_captures", absent_row_means="outside_domain", capture_status="captures.preprocessing.short_cdna.short_cdna_capture_status", enabled=QC_BAM_PASS),
     QcTable("captures.preprocessing.short_cdna.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.short_cdna.short_cdna_capture_status", enabled=QC_BAM_PASS),
+    QcTable("droplets.preprocessing.read_classes.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor", absent_row_means="outside_domain", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_READ_CLASSES),
+    QcTable("read_classes.preprocessing.tsv", rule="qc_bam_pass", domain="read_classes_of_dictionary", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_READ_CLASSES),
 ]
 
 
@@ -833,7 +843,7 @@ rule qc_captures:
 # QC_TABLES (the list at the top of this file) gets its copy with no change here. Each copy is
 # registered in QC_TABLES with copy_of set, so qc_targets() asks for it and the cohort run record
 # lists it with its rows and digest. A cohort table of its own (lane_mates) is not a copy.
-QC_COHORT_COPY_UNITS = ("captures", "capture_pairs", "read_groups", "umi_bins", "flowcells")
+QC_COHORT_COPY_UNITS = ("captures", "capture_pairs", "read_groups", "umi_bins", "flowcells", "read_classes")
 
 
 def _qc_cohort_copies():
@@ -939,11 +949,11 @@ rule qc_cell_calling:
 # hands each record to the accumulators below, which write the per-barcode tables.
 # workflow/scripts/qc_bam_pass.py says how the pass is read and checked and how to add an accumulator.
 #
-# Accumulators, in the order they see each record: name -> settings, and optional extra inputs as
-# {input: a kept output's name in _qc_kept_outputs(), or a path, in which {capture} stands for the
-# capture}. The name is the module
-# workflow/scripts/qc_bam_<name>.py. To add one, append its line here and an output per table on
-# rule qc_bam_pass.
+# Accumulators, in the order they see each record: name -> the tables it writes (their dictionary
+# names), its settings, and optional extra inputs as {input: a kept output's name in
+# _qc_kept_outputs(), or a path, in which {capture} stands for the capture}. The name is the module
+# workflow/scripts/qc_bam_<name>.py. To add one, append its entry here: the rule declares one output
+# per table of each accumulator listed, and the pass checks that they match the module's tables.
 QC_BAM_PASS_READ_FLOOR = int(QC_SETTINGS["bam-pass"]["read-floor"])
 QC_MISMATCH_CONTIGS = list(QC_SETTINGS["reference"]["mismatch-contigs"])
 # short_cdna: the GTF of the reference folder (ancient(): a re-checkout or a file added to the
@@ -955,9 +965,15 @@ QC_SHORT_CDNA_SETTINGS = {
     "ribosomal_protein_pattern": qc_gene_sets()["ribosomal-protein"],
 }
 QC_BAM_PASS_ACCUMULATORS = {
-    "mismatches": {"settings": {"contigs": QC_MISMATCH_CONTIGS}},
-    "run_split": {},
+    "mismatches": {
+        "tables": ["droplets.preprocessing.mismatches"],
+        "settings": {"contigs": QC_MISMATCH_CONTIGS},
+    },
+    "run_split": {
+        "tables": ["flowcells.preprocessing.run_split", "droplets.preprocessing.run_split"],
+    },
     "short_cdna": {
+        "tables": ["droplets.preprocessing.short_cdna", "captures.preprocessing.short_cdna"],
         "settings": QC_SHORT_CDNA_SETTINGS,
         "inputs": {
             "reference": ancient(config["ref"]["gene-expression"]),
@@ -968,6 +984,44 @@ QC_BAM_PASS_ACCUMULATORS = {
         },
     },
 }
+# read_classes (params.qc.bam-pass.read-classes.enabled, default true): the classes of
+# workflow/schemas/qc_read_classes.tsv, whose version the run record lists. Off, the accumulator
+# is not registered and the rule declares none of its tables.
+QC_READ_CLASS_DICTIONARY = Path(workflow.basedir) / "workflow" / "schemas" / "qc_read_classes.tsv"
+
+
+def qc_read_class_settings():
+    """The read classes' settings: the dictionary's version, the intervals of each interval set
+    (params.qc.reference.read-class-intervals), the contigs of the class mitochondrial
+    (params.qc.reference.mitochondrial-contigs) and whether putative optical duplicates are counted
+    (params.qc.bam-pass.read-classes.putative-optical-duplicates)."""
+    version = None
+    with open(QC_READ_CLASS_DICTIONARY, encoding="utf-8") as handle:
+        for line in handle:
+            match = re.match(r"^#\s*qc_read_classes version (\S+)\s*$", line)
+            if match:
+                version = match.group(1)
+                break
+    if version is None:
+        raise WorkflowError("{} has no version line".format(QC_READ_CLASS_DICTIONARY))
+    intervals = QC_SETTINGS["reference"]["read-class-intervals"] or {}
+    return {
+        "dictionary_version": version,
+        "intervals": {name: [str(i) for i in spans] for name, spans in intervals.items()},
+        "contig_sets": {"mitochondrial_contigs": [str(c) for c in QC_MITOCHONDRIAL_CONTIGS]},
+        "putative_optical_duplicates": bool(
+            QC_SETTINGS["bam-pass"]["read-classes"]["putative-optical-duplicates"]
+        ),
+    }
+
+
+if QC_READ_CLASSES:
+    QC_DICTIONARIES.append(str(QC_READ_CLASS_DICTIONARY))
+    QC_BAM_PASS_ACCUMULATORS["read_classes"] = {
+        "tables": ["droplets.preprocessing.read_classes", "read_classes.preprocessing"],
+        "settings": qc_read_class_settings(),
+    }
+QC_RUN_PARAMETERS["bam_pass_read_classes_enabled"] = QC_READ_CLASSES
 QC_RUN_PARAMETERS["bam_pass_enabled"] = QC_BAM_PASS
 QC_RUN_PARAMETERS["bam_pass_read_floor"] = QC_BAM_PASS_READ_FLOOR
 QC_RUN_PARAMETERS["bam_pass_accumulators"] = {
@@ -1007,16 +1061,27 @@ def _qc_bam_pass_inputs(wildcards):
     return inputs
 
 
+def _qc_bam_pass_outputs():
+    """The pass's capture row, then each table of each accumulator in QC_BAM_PASS_ACCUMULATORS,
+    named by its dictionary name with _ for each dot."""
+    outputs = {"capture": qc_table("captures.preprocessing.bam_pass").path}
+    for spec in QC_BAM_PASS_ACCUMULATORS.values():
+        for table in spec.get("tables", []):
+            outputs[table.replace(".", "_")] = qc_table(table).path
+    return outputs
+
+
 rule qc_bam_pass:
     """
     One pass over every record of the capture's BAMs (the assigned and the unassigned BAM of a multi
     capture), in one process per contig and one for the unmapped reads without a position. Writes a
     capture row of records and reads read, and each accumulator's tables: mismatches, aligned and
     soft-clipped bases per barcode; reads per flow cell for the capture and, when it was sequenced
-    on two flow cells or more, per barcode; and reads that start with the template-switch oligo per
-    barcode, with a preparation index per capture (3' libraries). Stops, and writes nothing, when a
-    chunk reads another number of records than the BAM index counts or a process dies. With
-    create-bam: false no BAM is declared and the capture row says bam_not_produced.
+    on two flow cells or more, per barcode; reads that start with the template-switch oligo per
+    barcode, with a preparation index per capture (3' libraries); and reads per read class, per
+    barcode and per capture (params.qc.read-classes). Stops, and writes nothing, when a chunk reads
+    another number of records than the BAM index counts or a process dies. With create-bam: false
+    no BAM is declared and the capture row says bam_not_produced.
     It also stops, before any chunk is read, when more than 1 per cent of the first 100,000 records
     with a CB tag of a BAM carry a barcode outside the raw matrix's barcode list, as a BAM of another
     capture would.
@@ -1024,12 +1089,7 @@ rule qc_bam_pass:
     input:
         unpack(_qc_bam_pass_inputs)
     output:
-        capture = qc_table("captures.preprocessing.bam_pass").path,
-        mismatches = qc_table("droplets.preprocessing.mismatches").path,
-        run_split_flowcells = qc_table("flowcells.preprocessing.run_split").path,
-        run_split_droplets = qc_table("droplets.preprocessing.run_split").path,
-        short_cdna_droplets = qc_table("droplets.preprocessing.short_cdna").path,
-        short_cdna_captures = qc_table("captures.preprocessing.short_cdna").path
+        **_qc_bam_pass_outputs()
     log:
         log_dir/"qc/qc_bam_pass/{capture}.log"
     # Processes at once. Keep equal to this rule's threads in profiles/workflow/config.yaml, which

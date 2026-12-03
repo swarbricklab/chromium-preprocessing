@@ -99,6 +99,8 @@ params:
   #     mitochondrial-contigs: [chrM, MT]       # contigs counted as mitochondrial in the BAM index shares
   #     rdna-contigs: [GL000220.1, KI270733.1]  # contigs counted as ribosomal DNA (unplaced GRCh38 contigs)
   #     mismatch-contigs: [chr19]               # contigs whose mismatch counts are also kept apart
+  #     read-class-intervals: {}                # interval sets of the read classes; for mitochondrial_rrna
+  #                                             # add mitochondrial_rrna: ["chrM:START-END", ...] (1-based)
   #   ambient:
   #     rank-window: auto       # Cell Ranger's ranks for the chemistry (45001 to 90000 for 3' v3), or
   #                             # first-rank and last-rank (counted from 1, both included) beneath it
@@ -111,3 +113,6 @@ params:
   #   bam-pass:
   #     enabled: true           # read every BAM record once (the costliest diagnostics job)
   #     read-floor: 10          # Gene Expression reads a barcode needs for a row in the BAM pass's tables
+  #     read-classes:
+  #       enabled: true         # reads per read class (workflow/schemas/qc_read_classes.tsv); the pass's largest cost
+  #       putative-optical-duplicates: false  # count the class putative_optical_duplicate (reads per fragment and tile)

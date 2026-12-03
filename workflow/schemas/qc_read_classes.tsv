@@ -1,0 +1,29 @@
+# qc_read_classes version 1
+# Read classes of the BAM pass's read-class tables (workflow/scripts/qc_bam_read_classes.py), read against Cell Ranger 9.0.1 BAMs.
+# One row per class: a named predicate on one read (a record not flagged secondary or supplementary). Classes are not exclusive: a read can be in several, and a count's denominator is the one its table states.
+# kind and argument say how the predicate is evaluated; expression says the same in BAM terms. A class added later is a new row here, a new column n_bam_reads_class_<name> in workflow/schemas/qc_columns.tsv, and a new version.
+# Kinds: flag_bits (FLAG & argument), tag_bits (tag present and tag & argument), tag_equals, tag_above, tag_present, tag_absent, tag_contains, tags_differ (both tags present and unequal), tags_differ_without_suffix (as tags_differ, the first tag cut at its last "-"), mapq_equals (a mapped read's MAPQ), contig_in (a mapped read on one of the contigs separated by "|", or on a contig of the set named after "@", which the settings give: @mitochondrial_contigs is params.qc.reference.mitochondrial-contigs), all_of (every class named, separated by "&", "!" before a name for its negation; classes above this row only), overlaps_intervals (a mapped read that overlaps an interval of the set named by argument in params.qc.reference.read-class-intervals; no default), putative_optical_duplicate (params.qc.bam-pass.read-classes.putative-optical-duplicates; off by default).
+name	kind	tag	argument	expression	cellranger_version	definition
+low_support	tag_bits	xf	2	xf & 2	9.0.1	Cell Ranger set the low-support bit: the read's barcode and UMI also sit on another gene with more reads, or with as many, and the read is not counted.
+counted_by_cellranger	tag_bits	xf	8	xf & 8	9.0.1	The read Cell Ranger counted for its molecule: one per UMI of the matrix.
+confidently_mapped	tag_bits	xf	1	xf & 1	9.0.1	Cell Ranger set the bit for a read confidently mapped to the transcriptome.
+promoted_multimapped	tag_equals	mm	1	mm == 1	9.0.1	A read STAR aligned to several places that Cell Ranger gave MAPQ 255, because one alignment is exonic and the others are not; Cell Ranger marks such a read with the tag mm:i:1.
+duplicate	flag_bits		1024	FLAG & 1024	9.0.1	Cell Ranger marked the read a duplicate: another read of the same barcode, UMI and gene was kept.
+unmapped	flag_bits		4	FLAG & 4	9.0.1	The read did not align.
+mapq_255	mapq_equals		255	MAPQ == 255	9.0.1	A mapped read with MAPQ 255: aligned to one place, or promoted.
+tso_trimmed	tag_above	ts	0	ts > 0	9.0.1	Cell Ranger trimmed template-switch oligo bases from the read's 5' end (in a 3' library the read reaches the 5' end of its cDNA).
+polya_trimmed	tag_above	pa	0	pa > 0	9.0.1	Cell Ranger trimmed poly-A bases from the read's 3' end.
+umi_corrected	tags_differ	UB	UR	UB != UR	9.0.1	The corrected UMI differs from the UMI as read (both tags present).
+no_ub	tag_absent	UB		UB absent	9.0.1	The read has no corrected UMI.
+no_gene	tag_absent	GX		GX absent	9.0.1	The read is assigned to no gene (unmapped reads included).
+multi_gene	tag_contains	GX	;	";" in GX	9.0.1	The read is assigned to more than one gene.
+antisense	tag_present	AN		AN present	9.0.1	The read lies antisense to a gene (Cell Ranger lists that gene in AN).
+region_exon	tag_equals	RE	E	RE == "E"	9.0.1	Cell Ranger's region of the read is exonic.
+region_intron	tag_equals	RE	N	RE == "N"	9.0.1	Cell Ranger's region of the read is intronic.
+region_intergenic	tag_equals	RE	I	RE == "I"	9.0.1	Cell Ranger's region of the read is intergenic: in no gene of the reference.
+barcode_corrected	tags_differ_without_suffix	CB	CR	CB before its "-" != CR	9.0.1	Cell Ranger corrected the read's barcode: the corrected barcode, without its GEM-group suffix, differs from the barcode as read.
+mitochondrial	contig_in		@mitochondrial_contigs	contig in params.qc.reference.mitochondrial-contigs (default chrM, MT)	9.0.1	The read is mapped to a mitochondrial contig: one of the contigs named in params.qc.reference.mitochondrial-contigs, the setting the BAM-index shares also read.
+mitochondrial_intergenic	all_of		mitochondrial&region_intergenic	mitochondrial and RE == "I"	9.0.1	A mitochondrial read that Cell Ranger places in no gene of the reference. With a reference whose GTF keeps only the 13 protein-coding chrM genes, the class holds the reads of the mitochondrial ribosomal and transfer RNAs, which that GTF lacks, with any other mitochondrial read outside the 13 genes.
+intergenic_off_mitochondrial	all_of		region_intergenic&!mitochondrial	RE == "I" off the mitochondrial contig	9.0.1	An intergenic read on a nuclear contig.
+mitochondrial_rrna	overlaps_intervals		mitochondrial_rrna	overlaps params.qc.reference.read-class-intervals.mitochondrial_rrna	9.0.1	A mapped read that overlaps an interval of the set mitochondrial_rrna, given in params.qc.reference.read-class-intervals (no default: the reference GTF may not hold MT-RNR1 and MT-RNR2).
+putative_optical_duplicate	putative_optical_duplicate		2500	another read of the fragment within 2500 read-name units on the tile	9.0.1	A putative optical duplicate, the module's own uncalibrated measure: a mapped read with a barcode and a UMI whose fragment (the same alignment start, end and strand, barcode and UMI) has another read on the same flow cell, lane and tile within 2,500 units of the read name's x and y, counted as every read of such a cluster but one. Needs params.qc.bam-pass.read-classes.putative-optical-duplicates.

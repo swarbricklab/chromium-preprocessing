@@ -91,6 +91,18 @@
                     "minLength": 1
                   },
                   "minItems": 1
+                },
+                "read-class-intervals": {
+                  "description": "Intervals of each interval set that a read class of kind overlaps_intervals names, as contig:start-end (1-based, inclusive), such as the mitochondrial ribosomal RNA genes for the class mitochondrial_rrna. A class whose set is not given is not assessed.",
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^.+:[0-9,]+-[0-9,]+$"
+                    },
+                    "minItems": 1
+                  }
                 }
               },
               "additionalProperties": false
@@ -173,6 +185,21 @@
                   "description": "Gene Expression reads (mapped or not) a barcode needs for a row in the BAM pass's per-barcode tables. Reads, not UMIs: a cell of another species has many reads that do not align and few counted UMIs.",
                   "type": "integer",
                   "minimum": 1
+                },
+                "read-classes": {
+                  "type": "object",
+                  "description": "The read-class accumulator.",
+                  "properties": {
+                    "enabled": {
+                      "description": "Count the reads of each read class of workflow/schemas/qc_read_classes.tsv per barcode and per capture (only when bam-pass.enabled is true). It reads every tag of every Gene Expression record, the pass's largest cost; false leaves the accumulator and its two tables out.",
+                      "type": "boolean"
+                    },
+                    "putative-optical-duplicates": {
+                      "description": "Count the read class putative_optical_duplicate: reads of one fragment within 2,500 read-name units on one tile. Otherwise the class is not assessed.",
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "additionalProperties": false

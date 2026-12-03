@@ -38,12 +38,15 @@ Adding an accumulator
    `tables`, `start_chunk(chunk)` returning an object with `add(view)` and `result()`, `empty()`,
    `merge(merged, result)` (integer sums only, so the order of chunks cannot matter) and
    `write(merged, context, paths, dictionary)`.
-2. One entry in `QC_BAM_PASS_ACCUMULATORS` in `workflow/rules/qc.smk`, with its settings and any
-   extra inputs (a kept output by name, such as `cell_barcodes`, or a file path); the run record
-   lists the settings with no further change.
-3. One output per table on rule `qc_bam_pass`, one `QcTable` line per table, its rows in
-   `workflow/schemas/qc_columns.tsv` (written_by `qc_bam_pass`), a README subsection and a unit test.
-A ReadView field another accumulator needs is a new cached property here, or `view.tag(name)`.
+2. One entry in `QC_BAM_PASS_ACCUMULATORS` in `workflow/rules/qc.smk`, with its tables, its settings
+   and any extra inputs (a kept output by name, such as `cell_barcodes`, or a file path); the rule
+   declares one output per table listed, and the run record lists the settings with no further change.
+3. One `QcTable` line per table, its rows in `workflow/schemas/qc_columns.tsv` (written_by
+   `qc_bam_pass`), a README subsection and a unit test.
+An accumulator that reads many tags of every record sets `reads_all_tags = True`: the pass then reads
+each record through TagDictView, which reads all the tags at once.
+A ReadView field another accumulator needs is a new cached property here (and on TagDictView, which
+serves every tag from one dict), or `view.tag(name)`; `view.tags` gives the record's tags as a dict.
 
 The functions below take paths, plain values and ReadView-like objects, so the unit tests need no
 BAM; only `read_layout` and `read_chunk` import pysam.
@@ -176,6 +179,9 @@ def plan_chunks(layout):
 # --- one record as the accumulators see it -----------------------------------------------------
 
 
+_ABSENT = object()  # a tag the record does not carry, in ReadView's cache
+
+
 class ReadView:
     """One BAM record. Each property is decoded from the record on first use and then kept, so an
     accumulator asks for what it needs and no value is decoded twice.
@@ -189,7 +195,8 @@ class ReadView:
     UMI, None when absent); aligned_bases (sequence less soft-clipped bases); soft_clips ((5' end,
     3' end) of the read, from the CIGAR and the strand); tso_bases (ts: the template-switch oligo
     bases Cell Ranger trimmed, 0 when absent); trimmed_bases ((ts, pa): the template-switch oligo
-    and poly-A bases Cell Ranger trimmed, 0 when absent); tag(name) for any other tag.
+    and poly-A bases Cell Ranger trimmed, 0 when absent); tag(name) for any other tag; tags (every
+    tag, as a dict).
 
     A tag present on nearly every record is read with get_tag alone (one scan of the record's tags);
     one that is usually absent, such as ts, is read after has_tag, since a missing tag raises and
@@ -317,11 +324,19 @@ class ReadView:
         return (self.tso_bases, pa)
 
     def tag(self, name, default=None):
+        # An absent tag is remembered as absent, not as the first default asked for, so two
+        # accumulators that ask for one tag with different defaults each get their own.
         tags = self.__dict__.setdefault("_tags", {})
         if name not in tags:
             record = self.record
-            tags[name] = record.get_tag(name) if record.has_tag(name) else default
-        return tags[name]
+            tags[name] = record.get_tag(name) if record.has_tag(name) else _ABSENT
+        value = tags[name]
+        return default if value is _ABSENT else value
+
+    @functools.cached_property
+    def tags(self):
+        """Every tag of the record as a dict, read at once."""
+        return dict(self.record.get_tags())
 
     @property
     def mapq(self):
@@ -338,6 +353,71 @@ class ReadView:
     @property
     def name(self):
         return self.record.query_name
+
+
+class TagDictView(ReadView):
+    """A ReadView that reads every tag of the record at once (one get_tags call, the first time any
+    tag is asked for) and serves each tag from that dict. The pass uses it when an accumulator reads
+    many tags of every record (an accumulator class with reads_all_tags = True): one call to read
+    them all costs less than a few calls of one tag each."""
+
+    __slots__ = ()
+
+    @functools.cached_property
+    def hit_index(self):
+        return self.tags.get("HI")
+
+    @functools.cached_property
+    def n_hits(self):
+        return self.tags.get("NH")
+
+    @functools.cached_property
+    def barcode(self):
+        return self.tags.get("CB")
+
+    @functools.cached_property
+    def read_group(self):
+        # A record of another library needs its read group only, to be left out: read that tag
+        # alone unless the record's tags are already decoded.
+        tags = self.__dict__.get("tags")
+        if tags is not None:
+            return tags.get("RG")
+        try:
+            return self.record.get_tag("RG")
+        except KeyError:
+            return None
+
+    @functools.cached_property
+    def mismatches(self):
+        return self.tags.get("nM", 0)
+
+    @functools.cached_property
+    def extra_flags(self):
+        return self.tags.get("xf", 0)
+
+    @functools.cached_property
+    def gene(self):
+        return self.tags.get("GX")
+
+    @functools.cached_property
+    def umi(self):
+        return self.tags.get("UB")
+
+    @functools.cached_property
+    def tso_bases(self):
+        return self.tags.get("ts", 0)
+
+    @functools.cached_property
+    def trimmed_bases(self):
+        return (self.tso_bases, self.tags.get("pa", 0))
+
+    def tag(self, name, default=None):
+        return self.tags.get(name, default)
+
+
+def view_class_for(accumulators):
+    """TagDictView when an accumulator reads all of a record's tags, else ReadView."""
+    return TagDictView if any(getattr(a, "reads_all_tags", False) for a in accumulators) else ReadView
 
 
 # --- integer counts per key --------------------------------------------------------------------
@@ -503,16 +583,18 @@ class ChunkCountMismatch(RuntimeError):
     """A chunk read another number of records than the BAM index counts."""
 
 
-def read_records(records, chunk, layout, accumulators):
+def read_records(records, chunk, layout, accumulators, view_class=None):
     """Feed records (pysam records, or objects with the attributes ReadView reads) to the core counts
-    and every accumulator. Returns (core result, [accumulator results]). Stops when the number of
-    records differs from the chunk's index count."""
+    and every accumulator, each record through one view (view_class_for(accumulators) by default).
+    Returns (core result, [accumulator results]). Stops when the number of records differs from the
+    chunk's index count."""
     core = CoreChunk(layout.barcode_list)
     states = [acc.start_chunk(chunk) for acc in accumulators]
     adders = [state.add for state in states]
     core_add = core.add
+    view_class = view_class or view_class_for(accumulators)
     for record in records:
-        view = ReadView(record, chunk, layout)
+        view = view_class(record, chunk, layout)
         core_add(view)
         for add in adders:
             add(view)
