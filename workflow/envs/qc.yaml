@@ -1,0 +1,13 @@
+# Environment for the diagnostics (qc) rules: reads 10x HDF5 files and writes tables.
+#
+# Kept apart from the other env files, so adding or changing it marks no existing rule for a
+# re-run (Snakemake's software-env trigger).
+name: qc
+channels:
+  - conda-forge
+dependencies:
+  - python =3.12
+  - h5py =3.12
+  - numpy =2.1
+  - scipy =1.14
+  - pandas =2.2

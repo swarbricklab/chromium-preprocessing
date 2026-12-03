@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Configuration schema for the diagnostics tables (params.extras.qc).",
+  "type": "object",
+  "properties": {
+    "params": {
+      "type": "object",
+      "description": "Top-level parameters object for the workflow.",
+      "properties": {
+        "qc": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Optional settings of the diagnostics tables. Omit the block, or any key of it, to keep the defaults: workflow/rules/qc.smk holds them in QC_DEFAULTS and the config templates list them. An unknown, old or misplaced key stops the run.",
+          "properties": {
+            "umi-floor": {
+              "description": "Gene Expression UMIs at or above which a barcode is a droplet candidate by depth. It is also an edge of the UMI bins.",
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true
+}

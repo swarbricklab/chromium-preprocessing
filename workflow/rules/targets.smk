@@ -203,3 +203,20 @@ def predemux_targets():
         )
 
     return predemux_targets
+
+# --- qc ---
+def qc_targets():
+    """
+    The following targets are enabled if 'params.extras.qc' is 'true': every diagnostics table
+    registered in qc.smk, for every capture. HTO and OCM runs are not supported and get none.
+    """
+    if not QC_SUPPORTED_MODE:
+        print("Diagnostics tables (qc) are not built for HTO or OCM runs")
+        return []
+    print("Writing diagnostics tables")
+    qc_targets = []
+    for table in qc_tables(per_capture=True):
+        qc_targets.extend(expand(table.path, capture=captures.index))
+    for table in qc_tables(per_capture=False):
+        qc_targets.append(table.path)
+    return qc_targets

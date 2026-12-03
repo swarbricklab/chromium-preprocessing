@@ -1,0 +1,9 @@
+# qc_columns version 1
+table	column	key_position	type	unit	numerator	denominator	blind_to	written_by	definition	values	same_as	status_column
+umi_bins.preprocessing	capture_id	1	id	capture				qc_umi_bins	The capture, as named in the captures sheet.			
+umi_bins.preprocessing	umi_bin_lower	2	int	umi_bin			Reads whose barcode Cell Ranger could not correct, which belong to no barcode.	qc_umi_bins	Smallest Gene Expression UMI count of a barcode in the bin. The bin starting at 0 holds the barcodes the raw matrix lists with no Gene Expression UMI, such as barcodes whose reads gave no counted molecule.			
+umi_bins.preprocessing	umi_bin_upper		int	umi_bin				qc_umi_bins	Largest Gene Expression UMI count of a barcode in the bin. Empty for the last bin, which has no upper edge.			
+umi_bins.preprocessing	n_barcodes_in_bin		int	umi_bin			Reads whose barcode Cell Ranger could not correct, which belong to no barcode.	qc_umi_bins	Barcodes of the raw matrix whose Gene Expression UMI count lies in the bin.			
+umi_bins.preprocessing	n_umi_in_bin		int	umi_bin			Molecules of other feature types, such as antibody captures, and reads not counted to a molecule.	qc_umi_bins	Gene Expression UMIs summed over the barcodes in the bin.			
+umi_bins.preprocessing	n_cellranger_cells_in_bin		int	umi_bin				qc_umi_bins	Barcodes in the bin that Cell Ranger called cells, read from its filtered barcode list.			
+umi_bins.preprocessing	is_below_floor		bool	umi_bin				qc_umi_bins	True when the bin's upper edge is below the UMI floor (params.qc.umi-floor), so no barcode in it is a droplet candidate by depth.			

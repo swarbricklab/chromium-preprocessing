@@ -41,6 +41,8 @@ params:
     annotate: false
     # Extra cell filtering of cellranger outputs prior to SNP demux
     predemux: true
+    # Diagnostics tables under <results>/summary/qc/ (count and multi; not HTO or OCM)
+    qc: false
   # Options for 'cellranger count'
   # Values listed below are defaults
   # Uncomment/edit to change cellranger behaviour
@@ -79,3 +81,7 @@ params:
     #   min-marker-umis: 2      # ... and it holds >= this many UMIs (both sides)
     #   chrY-markers: "RPS4Y1,DDX3Y,UTY,USP9Y,EIF1AY,KDM5D"
     #   xist-gene: "XIST"       # for mice: "Xist"
+  # Options for the diagnostics tables (used when extras.qc is true)
+  # Omit the block, or any key in it, to keep the defaults shown below. An unknown key stops the run.
+  # qc:
+  #   umi-floor: 10             # Gene Expression UMIs at or above which a barcode is a droplet candidate

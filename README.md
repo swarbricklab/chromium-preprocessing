@@ -402,6 +402,75 @@ rebuild, and the other predemux rules are untouched.
 > XIST + the chrY panel, which is conda-native and emits the full continuous schema
 > above; speckle is kept as the design reference, not a dependency.
 
+## Diagnostics (`qc`)
+
+Setting `params.extras.qc: true` writes diagnostics tables: they measure and flag, and none filters
+a barcode. The rules read kept outputs only (the `h5/`, `count/` and `summary/metrics/` files, and
+the predemux list and the BAMs when the run makes them), so turning `qc` on for a finished run adds
+the diagnostics jobs only: it plans no Cell Ranger, restructure or predemux job that the run would not
+plan without it. Existing outputs do not change.
+
+Per-capture tables go in `<results>/summary/qc/<capture>/` and cohort tables in `<results>/summary/`.
+
+The tables' settings sit under `params.qc`, each with a default: the config templates list every
+setting with its default, and a block or key left out keeps it. A key the module does not know,
+such as an old name or a key in the wrong block, stops the run.
+
+The first table is `umi_bins.preprocessing.tsv`: barcodes, Gene Expression UMIs and Cell Ranger
+cells per bin of Gene Expression UMIs, over every barcode of the raw matrix, with a flag for the bins
+below the UMI floor (`params.qc.umi-floor`, default 10). The raw matrix lists every barcode with a
+corrected barcode on at least one read, so a barcode whose reads gave no counted molecule is counted
+in the bin of zero Gene Expression UMIs.
+
+Every table follows one format, checked by its writer
+([`workflow/scripts/qc_io.py`](workflow/scripts/qc_io.py)) against the column dictionary
+[`workflow/schemas/qc_columns.tsv`](workflow/schemas/qc_columns.tsv):
+
+- tab-separated UTF-8: plain `.tsv` for a small table, `.tsv.gz` (gzip mtime 0, no file name) for a
+  large one, written to a temporary file and renamed, with one float format, so reruns are byte-identical;
+- key columns first, with `capture_id` first, and rows in key order (an integer key part sorts as a number);
+- a missing value is the empty string, never `NA`, `nan` or `None`; a value missing for a reason that
+  varies by row has a status column, and one that the column's definition leaves empty (the open
+  upper edge of the last UMI bin) has none;
+- booleans are `true`/`false`; `n_` columns are non-negative counts, `share_` columns proportions from 0
+  to 1 and `is_` columns booleans;
+- a name has one meaning across tables, so tables join on their keys without a clash: a column that is
+  not a key column belongs to one table only, while key names such as `capture_id` recur as keys, and a
+  plain column may take a name that is a key elsewhere, since it then identifies that unit.
+
+The dictionary's first line gives its version (`# qc_columns version 1`). Besides a column's type,
+unit, numerator, denominator and what it is blind to, a row may carry two marks that a reader can
+use without the definition:
+
+- `same_as`: a column (`<table>.<column>`) that holds the same quantity by definition or by
+  construction. The check compares the two wherever both are filled.
+- `status_column`: the column of the same table that says why this one is empty. The writer and
+  the check refuse a filled value on a row whose status is not `assessed`.
+
+Each table's line in `QC_TABLES` (`workflow/rules/qc.smk`) also says what an absent row means
+(`absent_row_means`): `zero` (the table lists only the non-zero rows of its domain),
+`outside_domain` (the key is outside the table's stated domain, so its value is unknown and not
+zero), `not_applicable` (every key of the domain has a row) or `see_columns` (the columns'
+definitions say, one by one).
+
+`python workflow/scripts/check_qc_tables.py <table> ...` checks written tables, and `--self-test`
+runs its negative controls.
+
+| Run | Diagnostics tables |
+|-----|--------------------|
+| count | built |
+| multi (feature barcode or VDJ) | built; tables read the capture-wide `raw_feature_bc_matrix.h5` and `raw_molecule_info.h5` and count Gene Expression features only |
+| `predemux: false` or `create-bam: false` | built; a column that needs the missing input is empty, with a status |
+| HTO or OCM | not built (`unsupported_mode`) |
+
+### References
+
+A table that follows a published tool says so in its section. Each line below names the tool and
+says whether the module runs it, re-implements it with a check against it, or follows it loosely.
+
+- Cell Ranger 9.0.1 (10x Genomics): every table reads the files Cell Ranger keeps, and the module
+  runs none of Cell Ranger's code unless a line below says so.
+
 ## Tests
 
 This module includes test data and a test script that verifies that the module can process this test data into the expected results.

@@ -1,0 +1,276 @@
+# workflow/rules/qc.smk
+
+# Diagnostics tables, enabled by 'params.extras.qc'. They measure and flag; none filters a barcode
+# or changes an existing output.
+#
+# The contract every table follows:
+#   - A per-capture table lives in <results>/summary/qc/<capture>/ and a cohort table in
+#     <results>/summary/ (qc_dir below).
+#   - It is written by write_table() in workflow/scripts/qc_io.py, which checks it against the
+#     column dictionary workflow/schemas/qc_columns.tsv. workflow/scripts/check_qc_tables.py runs
+#     the same checks on files.
+#   - A rule reads kept outputs only, through qc_input(), which declares an input only when this
+#     run's mode and settings produce it. A rule never reads tmp/<capture>, never adds an output to
+#     an existing rule, and runs in an env file of its own (workflow/envs/qc.yaml or another new
+#     one), never in an existing env. So turning 'qc' on for a finished run adds its own jobs to
+#     the plan and no Cell Ranger, restructure or predemux job that the run would not plan
+#     without it.
+#   - Count and ordinary multi are supported. HTO and OCM are not: qc_targets() returns nothing
+#     for them.
+#
+# To add a per-capture table: add its rows to qc_columns.tsv, append one QcTable line to
+# QC_TABLES, and add its rule at the end of this file with output qc_table("<name>").path.
+# qc_targets() then asks for it for every capture, and qc_tables() lists it for any rule that
+# reads every table.
+#
+# Snakemake 7.32.4's parser, under Python 3.12, has three traps for anyone editing this file:
+#   - It re-spaces an f-string, so a message reads "Table  x  has no rows", and an f-string with a
+#     !r conversion does not parse at all. Messages here are built with str.format.
+#   - A line inside a call that starts with rule= is read as the rule keyword, a SyntaxError. Keep
+#     rule= on a line that starts with something else, as the QcTable lines do.
+#   - A name assigned at the top level is a global of the Snakefile and is passed to Snakemake's
+#     shell formatting, so a name such as _pattern (the first parameter of snakemake.utils.format)
+#     makes every shell rule fail in a dry run. Give a top-level name the prefix QC_, qc_ or _qc_,
+#     and keep other names inside functions.
+
+import collections
+import csv
+
+from snakemake.exceptions import WorkflowError
+
+
+# --- Settings ---------------------------------------------------------------------------------------
+# params.qc is merged once over QC_DEFAULTS: a key left out keeps its default, and a block given in
+# part keeps the defaults of the keys it leaves out. workflow/schemas/qc.json, which the Snakefile
+# checks before it includes this file, refuses an unknown, old or misplaced key, so such a key stops
+# the run instead of leaving a default in force. The defaults are written here only: the schema's
+# descriptions state none, and .tests/unit/test_qc_settings.py checks that the config templates'
+# commented values equal this dict. A part that writes tables of its own is a block with enabled; an
+# option inside a part is a plain value. Three settings stay where they were: params.extras.qc turns
+# the tables on, and params.predemux.mito-pattern and params.predemux.sex belong to the predemux
+# filter and its sex typing.
+QC_DEFAULTS = {
+    "umi-floor": 10,
+}
+# Numbers that fix what a column means or how a file is sampled. They are module constants and not
+# settings, so that a column name keeps one meaning in every run. Every run record lists them under
+# these names among its parameters.
+QC_CONSTANTS = {
+}
+
+
+def qc_merge_settings(defaults, given):
+    """The settings: the defaults updated from the given block, key by key. A block given in part
+    keeps the defaults of the keys it leaves out; any other value replaces its default whole. An
+    absent or empty block gives the defaults."""
+    merged = dict(defaults)
+    for key, value in (given or {}).items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = qc_merge_settings(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+QC_SETTINGS = qc_merge_settings(QC_DEFAULTS, config["params"].get("qc"))
+
+QC_SUPPORTED_MODE = not (
+    config["params"]["extras"].get("hto", False) or config["params"]["extras"].get("ocm", False)
+)
+QC_PREDEMUX = bool(config["params"]["extras"].get("predemux", False))
+QC_CREATE_BAM = bool(config["params"]["gene-expression"].get("create-bam", True))
+QC_UMI_FLOOR = int(QC_SETTINGS["umi-floor"])
+QC_DICTIONARY = Path(workflow.basedir) / "workflow" / "schemas" / "qc_columns.tsv"
+
+
+def qc_dir(cohort=False):
+    """
+    Folder of the diagnostics tables: <results>/summary/qc/{capture}/ for a per-capture table,
+    <results>/summary/ for a cohort table.
+    """
+    if cohort:
+        return out_dir / "summary"
+    return out_dir / "summary" / "qc" / "{capture}"
+
+
+def qc_dictionary_rows(table):
+    """Rows of the column dictionary for one table, in column order."""
+    with open(QC_DICTIONARY, encoding="utf-8", newline="") as handle:
+        # QUOTE_NONE, as check_qc_tables.read_dictionary reads it: a quote is plain text. A line
+        # that starts with # (the version line) is not a row.
+        lines = (line for line in handle if not line.startswith("#"))
+        reader = csv.DictReader(lines, delimiter="\t", quoting=csv.QUOTE_NONE)
+        return [r for r in reader if r["table"] == table]
+
+
+def qc_dictionary_key(table):
+    """Key columns of a table, in key order, as the column dictionary declares them."""
+    rows = qc_dictionary_rows(table)
+    if not rows:
+        raise WorkflowError("Table {} has no rows in {}".format(table, QC_DICTIONARY))
+    key = sorted((int(r["key_position"]), r["column"]) for r in rows if r["key_position"])
+    return tuple(column for _, column in key)
+
+
+# What a key of a table's domain with no row in the table means, when the table is joined to
+# another on its key (QcTable.absent_row_means):
+#   zero            the table lists only the rows of its domain whose counts are not all zero, so a
+#                   key of the domain with no row holds 0 in every count
+#   outside_domain  the table has a row for every key of its domain, which is narrower than the
+#                   table it is joined to: a key with no row is outside the domain, and its values
+#                   are unknown, not zero
+#   not_applicable  the table has a row for every key of its domain, and its domain is the whole
+#                   unit (every capture, every UMI bin, every droplet candidate): no key lacks a row
+#   see_columns     what a missing row means differs between columns; their definitions say it
+QC_ABSENT_ROW_MEANS = ("zero", "outside_domain", "not_applicable", "see_columns")
+
+
+class QcTable(
+    collections.namedtuple(
+        "QcTable",
+        (
+            "file",
+            "rule",
+            "domain",
+            "absent_row_means",
+            "enabled",
+            "per_capture",
+        ),
+        defaults=(
+            True,  # enabled
+            True,  # per_capture
+        ),
+    )
+):
+    """
+    One diagnostics table. file: its file name; rule: the rule that writes it; domain: the rows
+    it covers; absent_row_means: what a key of its domain with no row means (QC_ABSENT_ROW_MEANS);
+    enabled: whether this run builds it; per_capture: one file per capture (True) or
+    one for the cohort (False).
+    """
+
+    __slots__ = ()
+
+    @property
+    def name(self):
+        """The table's name in the column dictionary: the file name without .tsv or .tsv.gz."""
+        return self.file.split(".tsv")[0]
+
+    @property
+    def key(self):
+        return qc_dictionary_key(self.name)
+
+    @property
+    def path(self):
+        return qc_dir(cohort=not self.per_capture) / self.file
+
+
+# Diagnostics tables, one line per table. To add a table, append its line here.
+QC_TABLES = [
+    QcTable("umi_bins.preprocessing.tsv", rule="qc_umi_bins", domain="raw_matrix_barcodes", absent_row_means="not_applicable"),
+]
+
+
+def qc_table(name):
+    """The registered table of this name (the dictionary name, without .tsv or .tsv.gz)."""
+    for table in QC_TABLES:
+        if table.name == name:
+            return table
+    raise WorkflowError("Diagnostics table {} is not registered in QC_TABLES".format(name))
+
+
+def qc_tables(per_capture=True):
+    """
+    Tables this run builds, per capture (default) or for the cohort, in registry order. Checks
+    that each has rows in the column dictionary written by its rule.
+    """
+    tables = [t for t in QC_TABLES if t.enabled and t.per_capture == per_capture]
+    for table in tables:
+        if table.absent_row_means not in QC_ABSENT_ROW_MEANS:
+            raise WorkflowError(
+                "Table {}: absent_row_means is {!r}, not one of {}".format(
+                    table.name, table.absent_row_means, ", ".join(QC_ABSENT_ROW_MEANS)
+                )
+            )
+        writers = {r["written_by"] for r in qc_dictionary_rows(table.name)}
+        if writers != {table.rule}:
+            raise WorkflowError(
+                "Table {}: written_by in {} is {}, ".format(table.name, QC_DICTIONARY, sorted(writers)) +
+                f"the registry says {table.rule}"
+            )
+    return tables
+
+
+def _qc_kept_outputs():
+    """Kept outputs of this run that a diagnostics rule may read, by name ([] when not produced)."""
+    if mode == "count":
+        raw_matrix = rules.restructure_raw_h5.output.h5
+        molecule_info = rules.restructure_h5.output.mol
+        bams = [rules.restructure_bams.output.ass_bam, rules.restructure_bams.output.ass_bai]
+    else:
+        raw_matrix = rules.restructure_raw_h5.output.raw_mat
+        molecule_info = rules.restructure_raw_h5.output.raw_mol
+        bams = [
+            rules.restructure_bams.output.ass_bam,
+            rules.restructure_bams.output.ass_bai,
+            rules.restructure_bams.output.unass_bam,
+            rules.restructure_bams.output.unass_bai,
+        ]
+    return {
+        "raw_matrix": raw_matrix,
+        "molecule_info": molecule_info,
+        "raw_barcodes": rules.restructure_counts.output.raw_bc,
+        "cell_barcodes": rules.restructure_counts.output.filtered_bc,
+        "metrics_summary": rules.restructure_summary.output.metrics,
+        "web_summary": rules.restructure_summary.output.web,
+        "predemux_barcodes": (
+            rules.predemux_filter_seurat.output.barcodes if QC_PREDEMUX else []
+        ),
+        "bams": bams if QC_CREATE_BAM else [],
+    }
+
+
+def qc_input(name):
+    """
+    Input function for a kept output of this run, by name. It gives [] when the run does not
+    produce the file, so a diagnostics rule never asks Snakemake to make it.
+
+      raw_matrix         capture-wide raw feature-barcode matrix (.h5), both modes
+      molecule_info      count: molecule_info.h5; multi: the capture-wide raw_molecule_info.h5
+      raw_barcodes       count/raw/<capture>/barcodes.tsv.gz
+      cell_barcodes      Cell Ranger's cells, count/filtered/<capture>/barcodes.tsv.gz
+      metrics_summary    summary/metrics/<capture>.csv
+      web_summary        the capture's web summary under the reports folder
+      predemux_barcodes  the predemux list; [] when predemux is off
+      bams               BAM and index; multi adds the unassigned BAM; [] when create-bam is off
+    """
+
+    def _input(wildcards):
+        if not QC_SUPPORTED_MODE:
+            raise WorkflowError("The diagnostics tables do not support HTO or OCM runs")
+        kept = _qc_kept_outputs()[name]
+        paths = expand(kept, capture=wildcards.capture)
+        return paths if isinstance(kept, list) else paths[0]
+
+    return _input
+
+
+rule qc_umi_bins:
+    """
+    Barcodes, Gene Expression UMIs and Cell Ranger cells per bin of Gene Expression UMIs, over
+    every barcode of the raw matrix, so that what lies under the UMI floor is counted. The floor
+    is a bin edge, and every bin is written, empty or not.
+    """
+    input:
+        raw_matrix = qc_input("raw_matrix"),
+        cell_barcodes = qc_input("cell_barcodes")
+    output:
+        table = qc_table("umi_bins.preprocessing").path
+    log:
+        log_dir/"qc/qc_umi_bins/{capture}.log"
+    params:
+        umi_floor = QC_UMI_FLOOR
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_umi_bins.py"
