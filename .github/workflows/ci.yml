@@ -69,6 +69,7 @@ jobs:
           python .tests/unit/test_qc_fastq_set.py
           python .tests/unit/test_qc_satellites.py
           python .tests/unit/test_qc_settings.py
+          python .tests/unit/test_qc_index_hopping_swapped_drops.py
 
       # The workflow profile is YTE-templated and reads $WORKFLOW_ROOT; the
       # cellranger rules reference {resources.jobmode}, normally supplied by the

@@ -673,8 +673,9 @@ DropletUtils' `swappedDrops` (Griffiths and colleagues 2018) and of PhantomPurge
 colleagues 2020), recorded and not applied: nothing is removed. `n_molecules_mate_more_reads` counts
 the molecules that `swappedDrops` removes from the capture at any `min.frac`, the part of its
 removal that does not depend on that setting. `swappedDrops` also removes ties and the molecules
-the capture leads with under `min.frac` of the summed reads, so the counts are a lower bound on its
-removals. PhantomPurgeR takes the same decision for every molecule whose reads do not tie, and
+the capture leads with under `min.frac` of the summed reads, so that count is a lower bound on its
+removal. `n_molecules_swapped_drops_removed` counts the whole removal (see swappedDrops' removal
+below). PhantomPurgeR takes the same decision for every molecule whose reads do not tie, and
 models the hopping rate besides.
 
 A dual-index library is left out by default: a hopped read keeps the other library's second index,
@@ -717,6 +718,47 @@ How the join works, and what it cannot see:
   for every capture the setting selects.
 - The run record lists the three tables of each capture and the setting (`index_hopping_enabled`
   and `index_hopping_libraries` among its parameters).
+
+#### swappedDrops' removal (`params.qc.index-hopping.min-frac`)
+
+DropletUtils' `swappedDrops` keeps a molecule that several libraries hold in the library that gives
+it the most reads, when those reads are at least `min.frac` of the reads summed over every library
+that holds it. Every other library loses the molecule. The index-hopping tables count what it
+removes from each capture at `params.qc.index-hopping.min-frac` (default 0.8, the tool's default),
+and remove nothing. From one capture's side the removal is three groups that do not overlap:
+
+| Group | Droplet table column |
+|---|---|
+| a mate gives the molecule more reads | `n_molecules_mate_more_reads` |
+| a mate gives it as many reads (a tie) | `n_molecules_mate_equal_reads` |
+| the capture leads with under `min-frac` of the summed reads | `n_molecules_mate_fewer_reads_under_min_frac` |
+| the removal, the sum of the three | `n_molecules_swapped_drops_removed` |
+
+At 0.8, a molecule with 4 reads in the capture and 1 in a mate is kept, since 4 of 5 is 0.8 and the
+test is "at least". A molecule with 2 reads in the capture and 1 in a mate is removed (2 of 3). A
+molecule with 4 reads in the capture and 1 in each of two mates is removed (4 of 6), although
+either mate alone would leave it. A molecule that no mate holds is kept.
+
+- The capture table carries the three groups, the removal and its share over every barcode, over
+  Cell Ranger's cells and over the uncalled barcodes from the UMI floor to 99 UMIs, with the setting
+  as `index_hopping_min_frac`.
+- The pair table applies the rule to the capture and one mate alone
+  (`n_molecules_capture_more_reads_under_min_frac_pair`, `n_molecules_swapped_drops_removed_pair`):
+  what `swappedDrops` removes from the capture when it is given those two libraries only. Over
+  every mate, a molecule's leading library and its summed reads belong to no one pair, so a pair
+  count of the full rule is not defined. A molecule that two mates hold counts in both pairs, and
+  the pair rows do not sum to the capture row.
+- The setting lies above 0.5 and at most 1. At 0.5 or under, a tie reaches it and `swappedDrops`
+  keeps the tied molecule in one library, so the ties would no longer all be removed. At 1, only a
+  molecule that no mate holds is kept.
+- The libraries are the capture and the lane mates joined. A library on the lane that is not a
+  capture of this run is missing from both the lead and the sum.
+- The join re-implements the rule (`find_swapped.cpp`: the largest read count over the summed reads,
+  at least `min.frac`, in double precision) rather than running the package. `swappedDrops` runs in
+  R and holds every molecule file in memory at once, while the join reads the files in chunks of
+  barcodes. The re-implementation was checked against DropletUtils 1.26.0 on the three count test
+  captures, which the count test joins: the molecules kept and removed per barcode were equal.
+- The run record lists the setting as `index_hopping_min_frac`.
 
 ### Gene shares and sex markers
 
@@ -1432,8 +1474,9 @@ says whether the module runs it, re-implements it with a check against it, or fo
   predemux cell values re-implement it, with the filter's other two values, and check the result,
   since the rule writes nothing unless the cells it keeps are exactly the filter's list.
 - DropletUtils `swappedDrops` (Griffiths and colleagues 2018, doi:10.1038/s41467-018-05083-x): the
-  index-hopping tables follow its read-majority rule loosely, recording it per molecule without
-  removing anything.
+  index-hopping tables re-implement its rule exactly and count its removal at
+  `params.qc.index-hopping.min-frac`, checked against DropletUtils 1.26.0 on the count test data;
+  nothing is removed.
 - PhantomPurgeR (Farouni and colleagues 2020, doi:10.1038/s41467-020-16522-z): followed loosely, for
   the same rule and for the phantom cells it names; its model of the hopping rate is not run.
 - cellXY `classifySex` (documentation and source; no paper): the predemux sex typing takes it as its

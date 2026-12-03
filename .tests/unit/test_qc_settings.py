@@ -51,6 +51,9 @@ REFUSED = [
     {"bam-pass": {"read-classes": True}},
     {"fastq-full-count": True},
     {"bam-pass": {"satellite-edits": True}},
+    {"index-hopping": {"min-frac": 0.5}},
+    {"index-hopping": {"min-frac": 1.5}},
+    {"index-hopping": {"min-frac": "0.8"}},
 ]
 
 
@@ -103,6 +106,7 @@ TYPES = {
 KEYWORDS = {
     "description", "type", "properties", "additionalProperties", "required", "enum", "minimum",
     "maximum", "minLength", "minItems", "items", "pattern", "anyOf", "$schema",
+    "exclusiveMinimum",
 }
 
 
@@ -125,6 +129,8 @@ def errors(schema, value, path):
             found.append("{}: below {}".format(path, schema["minimum"]))
         if "maximum" in schema and value > schema["maximum"]:
             found.append("{}: above {}".format(path, schema["maximum"]))
+        if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:
+            found.append("{}: not above {}".format(path, schema["exclusiveMinimum"]))
     if isinstance(value, str):
         if len(value) < schema.get("minLength", 0):
             found.append("{}: shorter than {}".format(path, schema["minLength"]))
@@ -367,6 +373,14 @@ def test_merge():
 def test_schema_file_format():
     text = SCHEMA.read_text(encoding="utf-8")
     assert json.dumps(json.loads(text), indent=2, ensure_ascii=False) + "\n" == text
+
+
+def test_min_frac_bounds():
+    # swappedDrops' min.frac: above 0.5 (a tie must stay below it) and at most 1.
+    for value in (0.51, 0.8, 1, 1.0):
+        assert check({"index-hopping": {"min-frac": value}}), value
+    for value in (0.5, 0.2, 0, 1.01, True):
+        assert not check({"index-hopping": {"min-frac": value}}), value
 
 
 if __name__ == "__main__":
