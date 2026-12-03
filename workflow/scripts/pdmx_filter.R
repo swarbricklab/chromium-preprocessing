@@ -39,6 +39,10 @@ arguments <- arg_parser("Apply filters to Seurat object and save outputs") %>%
                help = "Capture ID for logging and reporting (derived from wildcard)",
                type = "character",
                default = snakemake@wildcards[["capture"]]) %>%
+  add_argument("--staging-dir",
+               help = "Folder for the files being written, on the file system of the output directory; the capture gets a folder of its own in it. Defaults to the folder that holds the output directory.",
+               type = "character",
+               default = if (is.null(snakemake@params[["staging_dir"]])) NA_character_ else snakemake@params[["staging_dir"]]) %>%
   add_argument("--log-file",
                help = "Path to the log file (defaults to Snakemake log file when run via Snakemake).",
                type = "character",
@@ -67,7 +71,7 @@ to_dgc <- function(mat) {
 #     such as adding Ensembl IDs to the object metadata and then using that here.
 # gene.symbol should be the gene name
 # gene.type should be the type of gene (e.g., "Gene Expression")
-write_10x <- function(mat, path) {
+write_10x <- function(mat, path, staging_dir = NA_character_) {
     gene.names   <- rownames(mat)
     # Using placeholder if Ensembl IDs are not available or not consistently named 'gene.id' in input
     gene.ids <- if ("gene.id" %in% colnames(rownames(mat))) rownames(mat)$gene.id else paste0("unknown_", seq_len(nrow(mat)))
@@ -75,10 +79,25 @@ write_10x <- function(mat, path) {
     # write10xCounts() with overwrite = TRUE deletes the folder at `path` and everything in it
     # before it writes. The capture's folder also holds files this script does not write (the
     # features.tsv.gz that rule copy_original_features restores, sex_calls.csv), so write to a
-    # new folder beside it and move in the two files the rule declares. The features.tsv.gz
-    # written here holds gene names only and is not kept: copy_original_features writes the
-    # original one, with its Ensembl IDs.
-    staging <- tempfile(pattern = paste0(basename(path), ".writing."), tmpdir = dirname(path))
+    # new folder and move in the two files the rule declares. The features.tsv.gz written here
+    # holds gene names only and is not kept: copy_original_features writes the original one,
+    # with its Ensembl IDs.
+    # The rule names `staging_dir` outside the mode's folder (<results>/predemux/tmp, beside the
+    # filter's other temporary files), and the capture gets a folder of its own there.
+    # write10xCounts() also writes to a temporary folder beside its target and renames it, so
+    # both folders sit in the capture's staging folder. A job that is killed runs no on.exit()
+    # and leaves them behind: there they are outside every kept output, and the capture's next
+    # run removes them. Run standalone without --staging-dir, the folder holding `path` is used
+    # and nothing in it is removed.
+    if (is.na(staging_dir)) {
+        staging_root <- dirname(path)
+    } else {
+        staging_root <- file.path(staging_dir, basename(path))
+        unlink(staging_root, recursive = TRUE)
+        dir.create(staging_root, recursive = TRUE, showWarnings = FALSE)
+        on.exit(unlink(staging_root, recursive = TRUE), add = TRUE)
+    }
+    staging <- tempfile(pattern = paste0(basename(path), ".writing."), tmpdir = staging_root)
     on.exit(unlink(staging, recursive = TRUE), add = TRUE)
     DropletUtils::write10xCounts(
         path       = staging,
@@ -103,6 +122,7 @@ write_10x <- function(mat, path) {
 capture_id <- arguments$capture_id
 input_rds <- arguments$input_rds
 output_dir <- arguments$output_dir
+staging_dir <- arguments$staging_dir
 output_csv_path <- arguments$output_csv 
 min_genes_thresh <- arguments$min_genes
 max_mito_thresh <- arguments$max_mito
@@ -116,6 +136,7 @@ message(sprintf("Starting filtering for capture: %s", capture_id))
 message(sprintf("Input Seurat RDS: %s", input_rds))
 message(sprintf("Output Cell Ranger directory: %s", output_dir))
 message(sprintf("Output filtering statistics CSV: %s", output_csv_path)) 
+message(sprintf("Staging directory: %s", ifelse(is.na(staging_dir), dirname(output_dir), file.path(staging_dir, basename(output_dir)))))
 message(sprintf("Filter Thresholds: min_genes= %s, max_mito= %s, min_umi= %s (-1 means disabled)",
                 ifelse(min_genes_thresh == -1, "Disabled", as.character(min_genes_thresh)),
                 ifelse(max_mito_thresh == -1.0, "Disabled", sprintf("%.1f%%", max_mito_thresh)),
@@ -167,7 +188,7 @@ tryCatch({
         } else {
             empty_counts <- GetAssayData(seurat_object, layer = "counts")[, 0, drop=FALSE]
         }
-        write_10x(mat = empty_counts, path = output_dir)
+        write_10x(mat = empty_counts, path = output_dir, staging_dir = staging_dir)
         
         # Write filtering statistics CSV file
         message(sprintf("Saving filtering statistics to %s", output_csv_path))
@@ -271,7 +292,7 @@ tryCatch({
             } else {
                 empty_counts <- GetAssayData(seurat_filtered, layer = "counts")[, 0, drop=FALSE]
             }
-            write_10x(mat = empty_counts, path = output_dir)
+            write_10x(mat = empty_counts, path = output_dir, staging_dir = staging_dir)
         } else {
             # Extract counts for writing.
             # pdmx_convert_seurat.R ensures the input RDS carries a
@@ -279,7 +300,7 @@ tryCatch({
             # Expression matrix is loaded), so the plain layer = "counts"
             # lookup is valid for both count and multi modes.
             counts_to_write <- GetAssayData(seurat_filtered, layer = "counts")
-            write_10x(mat = counts_to_write, path = output_dir)
+            write_10x(mat = counts_to_write, path = output_dir, staging_dir = staging_dir)
         }
         message("Filtered Cell Ranger files successfully written.")
     } # End else block for initial_cell_count > 0

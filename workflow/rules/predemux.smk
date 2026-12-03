@@ -38,7 +38,8 @@ rule predemux_filter_seurat:
     format (barcodes and matrix files) and saves the proportion of cells
     discarded to a temporary text file (for downstream reporting). It writes no
     features.tsv.gz (rule `copy_original_features` writes the original one) and
-    leaves every other file of the capture's folder as it is.
+    leaves every other file of the capture's folder as it is. The files are
+    written under <results>/predemux/tmp/<capture> and moved in when complete.
     """
     input:
         rds = rules.predemux_convert_to_seurat.output.rds
@@ -54,6 +55,9 @@ rule predemux_filter_seurat:
         min_genes = config['params']['predemux']["min-gene-count"],
         max_mito = config['params']['predemux']["max-mito"],
         min_umi = config['params']['predemux']["min-umi-count"],
+        # Where the filter writes before it moves its two files in: outside the mode's folder,
+        # so that a killed job leaves nothing in the kept outputs.
+        staging_dir = str(out_dir/"predemux/tmp"),
     conda:
         "../envs/predemux.yaml"
     script:
