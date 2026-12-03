@@ -82,6 +82,15 @@
                     "minLength": 1
                   },
                   "minItems": 1
+                },
+                "mismatch-contigs": {
+                  "description": "Contigs whose mismatches, aligned bases and soft clips the mismatch table also keeps apart, the screen contigs; names absent from the BAM header are ignored. A contig with an immunoglobulin or T-cell receptor locus adds somatic changes to the screen.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
                 }
               },
               "additionalProperties": false
@@ -148,6 +157,22 @@
                 "enabled": {
                   "description": "Replay Cell Ranger's own cell calling on the kept raw matrix and write why each barcode was called. Runs Cell Ranger's code from the Cell Ranger environment module, and gives values only for runs that meet the replay's preconditions (Cell Ranger 9.0.1, a Gene Expression count run, no forced or expected cell count); other runs get the status precondition_not_met.",
                   "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            },
+            "bam-pass": {
+              "type": "object",
+              "description": "One pass over every record of each capture's BAMs, which hands each record to accumulators that write tables of their own.",
+              "properties": {
+                "enabled": {
+                  "description": "Run the pass: one process per contig, and one for the unmapped reads without a position. It is the costliest diagnostics job. With create-bam: false its tables say bam_not_produced.",
+                  "type": "boolean"
+                },
+                "read-floor": {
+                  "description": "Gene Expression reads (mapped or not) a barcode needs for a row in the BAM pass's per-barcode tables. Reads, not UMIs: a cell of another species has many reads that do not align and few counted UMIs.",
+                  "type": "integer",
+                  "minimum": 1
                 }
               },
               "additionalProperties": false

@@ -98,6 +98,7 @@ params:
   #       malat1: '^MALAT1$'
   #     mitochondrial-contigs: [chrM, MT]       # contigs counted as mitochondrial in the BAM index shares
   #     rdna-contigs: [GL000220.1, KI270733.1]  # contigs counted as ribosomal DNA (unplaced GRCh38 contigs)
+  #     mismatch-contigs: [chr19]               # contigs whose mismatch counts are also kept apart
   #   ambient:
   #     rank-window: auto       # Cell Ranger's ranks for the chemistry (45001 to 90000 for 3' v3), or
   #                             # first-rank and last-rank (counted from 1, both included) beneath it
@@ -107,3 +108,6 @@ params:
   #   cell-calling:
   #     enabled: false          # replay Cell Ranger's cell calling to record why each barcode was called;
   #                             # values for Cell Ranger 9.0.1 Gene Expression count runs only, a status otherwise
+  #   bam-pass:
+  #     enabled: true           # read every BAM record once (the costliest diagnostics job)
+  #     read-floor: 10          # Gene Expression reads a barcode needs for a row in the BAM pass's tables
