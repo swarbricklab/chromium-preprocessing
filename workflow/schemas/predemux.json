@@ -36,8 +36,8 @@
                 ]
               },
               "max-mito": {
-                "description": "Maximum percentage of mitochondrial UMI counts per cell. -1 disables the filter.",
-                "type": "integer",
+                "description": "Maximum percentage of mitochondrial UMI counts per cell, whole or fractional (12.5). -1 disables the filter.",
+                "type": "number",
                 "oneOf": [
                   {
                     "const": -1
@@ -45,7 +45,7 @@
                   {
                     "minimum": 0,
                     "maximum": 100,
-                    "description": "Inclusive integer between 0 and 100."
+                    "description": "Inclusive number between 0 and 100."
                   }
                 ]
               },
