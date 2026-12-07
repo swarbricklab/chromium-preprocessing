@@ -328,7 +328,7 @@ def test_molecule_pass_in_several_steps_gives_the_same_sums():
             qc_droplets.CHUNK = step
         assert list(whole[0]) == list(stepped[0])
         for a, b in zip(whole[1], stepped[1]):
-            assert (a == b).all()
+            assert (a is None and b is None) or (a == b).all()
 
 
 def test_optional_input():

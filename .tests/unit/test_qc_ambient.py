@@ -425,9 +425,10 @@ def test_end_to_end_tables_are_checked_deterministic_and_independent_of_barcode_
         "share_ambient_rank_window_umi_commonest_genes": "0.611111",
     }
     header = droplets[0].split("\t")
-    assert header[-4:] == ["n_umi_ambient_commonest_genes", "share_umi_ambient_commonest_genes", "is_in_ambient_rank_window",
-                           "ambient_commonest_genes_status"]
-    tail = {line.split("\t")[1]: line.split("\t")[-4:] for line in droplets[1:]}
+    at = header.index("n_umi_ambient_commonest_genes")
+    assert header[at:at + 4] == ["n_umi_ambient_commonest_genes", "share_umi_ambient_commonest_genes", "is_in_ambient_rank_window",
+                                 "ambient_commonest_genes_status"]
+    tail = {line.split("\t")[1]: line.split("\t")[at:at + 4] for line in droplets[1:]}
     assert tail == {
         "AAAA-1": ["12", "0.375", "false", "assessed"],
         "ACGA-1": ["0", "0", "false", "assessed"],
