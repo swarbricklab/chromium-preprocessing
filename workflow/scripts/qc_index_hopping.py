@@ -46,6 +46,17 @@ Outputs (written with qc_io.write_table):
                                                    or called by Cell Ranger that shares a molecule
   captures.preprocessing.index_hopping.tsv      one row for the capture
   capture_pairs.preprocessing.index_hopping.tsv one row per lane mate of the capture
+
+swappedDrops' removal (params.qc.index-hopping.min-frac, given here as min_frac): DropletUtils'
+swappedDrops keeps a molecule held by several libraries in the library that gives it the most reads,
+when those reads are at least min_frac of the reads summed over every library that holds it
+(find_swapped.cpp: double(max_nread) / total_nreads >= minfrac), and removes it from every other
+library. From this capture's side it removes three groups that do not overlap: the molecules a mate
+holds with more reads, the ties (at a min_frac above 0.5 a tie never reaches it), and the molecules
+the capture leads with under min_frac of the summed reads. A molecule no mate holds is kept. The
+join keeps each molecule's best mate reads and its mate reads summed over the eligible mates, so the
+three groups and their sum are exact for the libraries joined. Per pair the same rule runs on the
+two libraries alone, which is what swappedDrops removes from the capture when it is given only them.
 """
 
 import json
@@ -76,6 +87,30 @@ SINGLE, DUAL = "single", "dual"
 LEAD_UNIQUE, LEAD_TIED, LEAD_NONE = "unique", "tied", "no_candidate"
 LOWCOUNT_UPPER = 100  # the low-count band is the UMI floor to 99 UMIs
 CHUNK_MOLECULES = 1 << 24  # molecules of a file read at a time
+# swappedDrops' min.frac and its default; the rule passes params.qc.index-hopping.min-frac.
+MIN_FRAC = 0.8
+
+
+def check_min_frac(min_frac):
+    """min_frac as a float, which must lie above 0.5 and at most 1: at 0.5 or under a tie reaches
+    it and swappedDrops keeps the tied molecule in one library, so the ties would no longer be part
+    of the removal."""
+    value = float(min_frac)
+    if not 0.5 < value <= 1:
+        raise ValueError(f"min_frac is {min_frac!r}; it must lie above 0.5 and at most 1")
+    return value
+
+
+def under_min_frac(own_reads, other_reads, min_frac):
+    """Whether a molecule's reads in this library are under min_frac of its reads summed over every
+    library that holds it, by swappedDrops' test: not (own / (own + other) >= min_frac), in double
+    precision, as find_swapped.cpp computes double(max_nread) / total_nreads. other_reads is the sum
+    over the other libraries."""
+    own = np.asarray(own_reads, dtype=np.int64)
+    total = own + np.asarray(other_reads, dtype=np.int64)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        share = own.astype(np.float64) / total.astype(np.float64)
+    return ~(share >= min_frac)
 
 
 # --- index type --------------------------------------------------------------------------------
@@ -304,10 +339,14 @@ class Target:
 class Join:
     """Per-barcode and per-mate counts of the capture's molecules that its mates also hold."""
 
-    def __init__(self, target, mates, chunk_molecules=CHUNK_MOLECULES):
+    def __init__(self, target, mates, chunk_molecules=CHUNK_MOLECULES, min_frac=MIN_FRAC):
         self.target = target
         self.mates = mates
         self.chunk_molecules = chunk_molecules
+        self.min_frac = check_min_frac(min_frac)
+        # Molecules the capture leads (every mate gives fewer reads) with under min_frac of the
+        # reads summed over the capture and every mate: swappedDrops' third group.
+        self.n_mate_fewer_under = np.zeros(target.barcodes.size, dtype=np.int64)
         n = target.barcodes.size
         self.n_molecules = np.zeros(n, dtype=np.int64)
         self.n_shared = np.zeros(n, dtype=np.int64)
@@ -323,6 +362,8 @@ class Join:
             m.capture_id: dict(shared=0, mate_more=0, equal=0, capture_more=0, null=0)
             for m in mates
         }
+        for counts in self.pair.values():
+            counts["capture_more_under"] = 0
 
     def run(self):
         target, mates = self.target, self.mates
@@ -367,6 +408,7 @@ class Join:
         null_keys, null_position = null_keys[order], not_palindrome[order]
         del order, not_palindrome
         best_mate_reads = np.zeros(keys.size, dtype=np.uint32)
+        summed_mate_reads = np.zeros(keys.size, dtype=np.int64)
         null_hit = np.zeros(keys.size, dtype=bool)
         lead_count = np.zeros(n_bc, dtype=np.int64)
         lead_mate = np.full(n_bc, -1, dtype=np.int64)
@@ -410,6 +452,12 @@ class Join:
                 counts["capture_more"] += int((mate_reads < own_reads).sum())
                 # Each mate key is distinct (checked above), so hit_x holds no repeat.
                 best_mate_reads[hit_x] = np.maximum(best_mate_reads[hit_x], mate_reads)
+                summed_mate_reads[hit_x] += mate_reads.astype(np.int64)
+                # The pair alone: the capture leads this mate with under min_frac of their reads.
+                led = mate_reads < own_reads
+                counts["capture_more_under"] += int(
+                    under_min_frac(own_reads[led], mate_reads[led], self.min_frac).sum()
+                )
                 more_per_barcode += np.bincount(local[hit_x[more]], minlength=n_bc)
                 null_index, _ = _match(null_keys, m_keys)
                 counts["null"] += int(null_index.size)
@@ -436,6 +484,10 @@ class Join:
             local[shared & (best_mate_reads < reads)], minlength=n_bc
         )
         self.n_null[sl] = np.bincount(local[null_hit], minlength=n_bc)
+        lead = np.flatnonzero(shared & (best_mate_reads < reads))
+        lead_under = lead[under_min_frac(reads[lead], summed_mate_reads[lead], self.min_frac)]
+        self.n_mate_fewer_under[sl] = np.bincount(local[lead_under], minlength=n_bc)
+        del summed_mate_reads, lead, lead_under
         self.n_candidates[sl] = n_candidates
         self.lead_count[sl] = lead_count
         self.lead_mate[sl] = lead_mate
@@ -506,8 +558,29 @@ def droplet_rows(capture_id, join, is_cell, umi_floor, mate_ids):
                 lead >= 0
             ),
             "leading_candidate_status": status,
+            "n_molecules_mate_fewer_reads_under_min_frac": join.n_mate_fewer_under[index],
+            "n_molecules_swapped_drops_removed": swapped_drops_removed(join)[index],
         }
     )
+
+
+def swapped_drops_removed(join):
+    """Per barcode, the molecules swappedDrops removes from the capture at the join's min_frac: a
+    mate gives more reads, a mate ties, or the capture leads with under min_frac of the summed
+    reads. The three groups do not overlap."""
+    return join.n_mate_more + join.n_mate_equal + join.n_mate_fewer_under
+
+
+def swapped_drops_population(join, mask, suffix):
+    """The capture row's swappedDrops counts over the barcodes of mask."""
+    n = int(join.n_molecules[mask].sum())
+    under = int(join.n_mate_fewer_under[mask].sum())
+    removed = int(swapped_drops_removed(join)[mask].sum())
+    return {
+        f"n_molecules_mate_fewer_reads_under_min_frac_{suffix}": under,
+        f"n_molecules_swapped_drops_removed_{suffix}": removed,
+        f"share_molecules_swapped_drops_removed_{suffix}": _share(removed, n),
+    }
 
 
 def empty_frame(table, columns):
@@ -556,11 +629,13 @@ def main(
     out_capture,
     out_pairs,
     chunk_molecules=CHUNK_MOLECULES,
+    min_frac=MIN_FRAC,
 ):
     from check_qc_tables import read_dictionary
 
     if setting not in SETTINGS:
         raise ValueError(f"the index-hopping setting is {setting!r}; expected one of {SETTINGS}")
+    min_frac = check_min_frac(min_frac)
     dictionary = read_dictionary()
     columns = {t: [c.column for c in cols] for t, cols in dictionary.items()}
     with open(web_summary, encoding="utf-8") as handle:
@@ -592,6 +667,7 @@ def main(
         index_type=kind,
         index_type_status=kind_status,
         mate_lanes_status=lanes_status,
+        index_hopping_min_frac=min_frac,
     )
     if lanes_status == STATUS_ASSESSED:
         with_mate = set()
@@ -613,7 +689,7 @@ def main(
         target = Target(paths[capture_id])
         mate_files = [Mate(m, paths[m], target) for m in mates]
         eligible = [m for m in mate_files if m.eligible]
-        join = Join(target, mate_files, chunk_molecules=chunk_molecules)
+        join = Join(target, mate_files, chunk_molecules=chunk_molecules, min_frac=min_frac)
         join.run()
         cells = np.zeros(target.barcodes.size, dtype=bool)
         cells[_cell_index(target, read_barcode_list(cell_barcodes))] = True
@@ -633,6 +709,8 @@ def main(
             row.update(population(join, everything, "all"))
             row.update(population(join, cells, "cells"))
             row.update(population(join, lowcount, "lowcount"))
+            for mask, suffix in ((everything, "all"), (cells, "cells"), (lowcount, "lowcount")):
+                row.update(swapped_drops_population(join, mask, suffix))
         half = (2 * join.n_mate_more >= join.n_molecules) & (join.n_mate_more > 0)
         n_capture = int(join.n_molecules.sum())
         for index, mate in enumerate(mate_files):
@@ -662,6 +740,12 @@ def main(
                     share_molecules_shared_null_of_capture_pair=_share(counts["null"], n_capture),
                     n_barcodes_led_pair=int(led.sum()),
                     n_cells_half_mate_more_reads_led_pair=int((led & half & cells).sum()),
+                )
+                pair.update(
+                    n_molecules_capture_more_reads_under_min_frac_pair=counts["capture_more_under"],
+                    n_molecules_swapped_drops_removed_pair=(
+                        counts["mate_more"] + counts["equal"] + counts["capture_more_under"]
+                    ),
                 )
             pair_rows.append(pair)
         for m in mate_files:
@@ -711,4 +795,5 @@ if "snakemake" in globals():
         out_droplets=snakemake.output.droplets,
         out_capture=snakemake.output.capture,
         out_pairs=snakemake.output.pairs,
+        min_frac=float(snakemake.params.min_frac),
     )
