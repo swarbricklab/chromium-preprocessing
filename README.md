@@ -493,6 +493,13 @@ not a table and has no rows in the column dictionary.
 `parameters` also lists the module's constants, `QC_CONSTANTS` in `workflow/rules/qc.smk`: numbers
 that fix what a column means or how a file is sampled, which are not settings.
 
+The code values (`git_commit`, `git_dirty`, `code_sha256`, `dictionaries`) and `parameters` describe
+the checkout and the configuration when the record was written, not when each table was written. A
+record written again after the code or a setting changed names the new code and settings for tables
+that the earlier ones wrote. Only a table whose columns are no longer the dictionary's stops it. So
+write the records again in the same run as the tables, or with the code and settings the tables
+were built with.
+
 An input's identity depends on the file:
 
 - a barcode list: `n_rows` and `barcode_axis_sha256`, which equals `zcat barcodes.tsv.gz | sha256sum`, so a reordered list or a list without the `-1` suffix gets another digest with the same count;
@@ -1748,6 +1755,14 @@ says whether the module runs it, re-implements it with a check against it, or fo
   inflection re-implement it in Python, checked against it in R on 25 curves.
 - Cell Ranger 9.0.1's cell-calling stage (`FILTER_BARCODES`): the cell-calling values run it again,
   with Cell Ranger's own Python, and write nothing unless its cells equal the kept cells.
+- Cell Ranger 9.0.1's metrics summary: on 165 count captures of one cohort run, six of its metrics
+  are reproduced from the tables to the one decimal it prints, in every capture. Reads Mapped to
+  Genome, Reads Mapped Confidently to Genome and Reads Mapped Confidently to Transcriptome follow
+  from the capture's reads in the read classes `unmapped`, `mapq_255` and `confidently_mapped`;
+  Valid Barcodes from the reads without a corrected barcode (`barcode_populations.preprocessing`);
+  Sequencing Saturation and Fraction Reads in Cells from the UMIs and the molecule file's reads per
+  UMI bin. Number of Reads equals `n_capture_reads_classified`. The read class `antisense` is not
+  Reads Mapped Antisense to Gene: it held 1.3 to 2.2 times as many reads.
 - DropletQC (Muskovic and Powell 2021, doi:10.1186/s13059-021-02547-0): `share_bam_reads_intronic`
   re-implements its nuclear fraction, intronic over intronic plus exonic reads by Cell Ranger's `RE`
   tag, and was checked against the tool: on the test fixture's three count captures and one cohort
