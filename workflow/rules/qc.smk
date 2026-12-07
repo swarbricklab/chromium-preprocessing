@@ -422,6 +422,9 @@ QC_TABLES = [
     QcTable("droplets.preprocessing.ambient_rank_window.tsv.gz", rule="qc_droplets", domain="ambient_rank_window_barcodes", absent_row_means="outside_domain", capture_status="captures.preprocessing.ambient_rank_window.ambient_rank_window_profile_status"),
     QcTable("barcode_populations.preprocessing.tsv", rule="qc_bam_pass", domain="barcode_populations", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_BAM_PASS),
     QcTable("barcode_populations.preprocessing.short_cdna.tsv", rule="qc_bam_pass", domain="barcode_populations", absent_row_means="not_applicable", capture_status="captures.preprocessing.short_cdna.short_cdna_capture_status", enabled=QC_BAM_PASS),
+    QcTable("lanes.preprocessing.tsv", rule="qc_bam_pass", domain="read_name_flowcell_lane_library_types", absent_row_means="not_applicable", capture_status="captures.preprocessing.lanes.lane_split_status", enabled=QC_BAM_PASS),
+    QcTable("captures.preprocessing.lanes.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.lanes.lane_split_status", enabled=QC_BAM_PASS),
+    QcTable("droplets.preprocessing.lanes.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor_of_captures_on_two_or_more_lanes", absent_row_means="outside_domain", capture_status="captures.preprocessing.lanes.lane_split_status", enabled=QC_BAM_PASS),
     QcTable("read_classes.preprocessing.populations.tsv", rule="qc_bam_pass", domain="barcode_populations_by_read_class_of_dictionary", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_READ_CLASSES),
 ]
 
@@ -932,7 +935,7 @@ rule qc_captures:
 # QC_TABLES (the list at the top of this file) gets its copy with no change here. Each copy is
 # registered in QC_TABLES with copy_of set, so qc_targets() asks for it and the cohort run record
 # lists it with its rows and digest. A cohort table of its own (lane_mates) is not a copy.
-QC_COHORT_COPY_UNITS = ("captures", "capture_pairs", "read_groups", "umi_bins", "flowcells", "read_classes", "barcode_populations")
+QC_COHORT_COPY_UNITS = ("captures", "capture_pairs", "read_groups", "umi_bins", "flowcells", "read_classes", "barcode_populations", "lanes")
 
 
 def _qc_cohort_copies():
@@ -1182,6 +1185,11 @@ for _qc_name, _qc_table in (
         QC_BAM_PASS_ACCUMULATORS[_qc_name]["settings"] = dict(
             QC_BAM_PASS_ACCUMULATORS[_qc_name]["settings"], population_tables=True
         )
+# lanes: reads per flow-cell lane and library type, from each read's own name (not its read group's),
+# and each barcode's leading lane where the names give two lanes or more. No setting and no input.
+QC_BAM_PASS_ACCUMULATORS["lanes"] = {
+    "tables": ["lanes.preprocessing", "captures.preprocessing.lanes", "droplets.preprocessing.lanes"],
+}
 QC_RUN_PARAMETERS["bam_pass_enabled"] = QC_BAM_PASS
 QC_RUN_PARAMETERS["bam_pass_read_floor"] = QC_BAM_PASS_READ_FLOOR
 QC_RUN_PARAMETERS["bam_pass_accumulators"] = {
@@ -1247,7 +1255,8 @@ rule qc_bam_pass:
     barcode and source, per cell and per capture, with a decoy null (3' and 5' libraries;
     params.qc.bam-pass.satellite-edits). Reads, read classes and short cDNA are also summed by barcode
     population: Cell Ranger's cells, uncalled barcodes by the ambient UMI window, reads without a
-    corrected barcode, and the ambient rank window across them.
+    corrected barcode, and the ambient rank window across them. Reads per flow-cell lane come from
+    each read's name, with each barcode's leading lane when the names give two lanes or more.
     Stops, and writes nothing, when a chunk reads another number of records than the BAM index
     counts or a process dies. With create-bam: false no BAM is declared and the capture row says
     bam_not_produced.
