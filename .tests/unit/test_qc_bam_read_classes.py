@@ -116,7 +116,7 @@ def write(acc, merged, context, folder):
 
 def test_module_dictionary():
     version, classes = rc.read_class_dictionary()
-    assert version == "1"
+    assert version == "2"
     names = [c.name for c in classes]
     shared = ["low_support", "counted_by_cellranger", "promoted_multimapped", "duplicate", "tso_trimmed",
               "polya_trimmed", "umi_corrected", "no_ub", "no_gene", "multi_gene", "region_exon",
@@ -124,7 +124,7 @@ def test_module_dictionary():
     assert all(n in names for n in shared)
     columns = {c.column for c in read_dictionary()[rc.DROPLETS]}
     assert {rc.COLUMN_PREFIX + n for n in names} <= columns
-    assert len(columns) == 2 + 1 + len(names) + 3  # key, classified, classes, intronic share, two statuses
+    assert len(columns) == 2 + 1 + len(names) + 4  # key, classified, classes, two intronic shares, two statuses
 
 
 def test_dictionary_errors():

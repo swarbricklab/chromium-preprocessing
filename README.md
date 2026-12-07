@@ -1159,8 +1159,12 @@ cells, and writes two tables:
   intact mRNAs) and the rest (internal); the reads and TSO reads on genes longer than 20,000 bases
   (the module constant `short_cdna_long_gene_bases`); and the reads, and TSO reads at a start, on
   ribosomal-protein genes (the droplet table's `ribosomal-protein` pattern). Four shares over the
-  counted reads: all TSO reads, at a start, internal, and in long genes. `short_cdna_status` is
-  `no_coverage` for a barcode with no counted read.
+  counted reads: all TSO reads, at a start, internal, and in long genes. The counted reads and TSO
+  reads, and the long-gene reads and TSO reads, are counted again over the reads Cell Ranger places in
+  an exon (`RE` is `E`), with two shares, `share_bam_reads_on_gene_tso_exon` and
+  `share_bam_reads_on_long_gene_tso_exon`: an intronic read starts with the oligo more often than an
+  exonic one (below), so the exonic shares do not move with a barcode's share of intronic reads.
+  `short_cdna_status` is `no_coverage` for a barcode with no counted read.
 - `summary/qc/<capture>/captures.preprocessing.short_cdna.tsv`, also stacked in the cohort copy: deep
   cells are Cell Ranger's cells with at least the 0.5 quantile (the module constant
   `short_cdna_deep_cell_quantile`, the lower median) of the cells' Gene Expression reads in the BAM,
@@ -1210,6 +1214,11 @@ read can be in several. The accumulator `read_classes` of the pass writes two ta
   `share_bam_reads_intronic`, intronic over intronic plus exonic reads (`RE`), the per-read intronic
   fraction that DropletQC calls the nuclear fraction. The droplet table's
   `share_molecules_non_transcriptomic` is its relative over molecules.
+  `share_bam_reads_intronic_off_mitochondrial` is the module's own share beside it: intronic reads
+  over intronic plus `region_exon_off_mitochondrial` reads, the exonic reads less those on the
+  contigs of `params.qc.reference.mitochondrial-contigs`. The mitochondrial genes' exonic reads are in
+  the first share's denominator, so a barcode rich in mitochondrial RNA has a lower first share for
+  that reason alone; the second leaves them out. The class came with version 2 of the dictionary.
 - `summary/qc/<capture>/read_classes.preprocessing.tsv`, also stacked in
   `summary/read_classes.preprocessing.tsv`: one row per class over every Gene Expression read of the
   capture, with or without a `CB` tag: the reads classified, the reads in the class, those of them
@@ -1709,9 +1718,11 @@ says whether the module runs it, re-implements it with a check against it, or fo
   inflection re-implement it in Python, checked against it in R on 25 curves.
 - Cell Ranger 9.0.1's cell-calling stage (`FILTER_BARCODES`): the cell-calling values run it again,
   with Cell Ranger's own Python, and write nothing unless its cells equal the kept cells.
-- DropletQC (doi:10.1186/s13059-021-02547-0): `share_bam_reads_intronic` follows its nuclear
-  fraction loosely, as intronic over intronic plus exonic reads by Cell Ranger's `RE` tag; DropletQC
-  is not run.
+- DropletQC (Muskovic and Powell 2021, doi:10.1186/s13059-021-02547-0): `share_bam_reads_intronic`
+  re-implements its nuclear fraction, intronic over intronic plus exonic reads by Cell Ranger's `RE`
+  tag, and was checked against the tool: on the test fixture's three count captures and one cohort
+  capture, the exon and intron counts of every barcode are identical, apart from the reads DropletQC
+  counts twice at the boundaries of its genome tiles. DropletQC is not run.
 - Picard MarkDuplicates: the read class `putative_optical_duplicate` borrows its optical-duplicate
   distance for patterned flow cells and follows it loosely; Picard is not run.
 - Drop-seq tools `DetectBeadSynthesisErrors` (Drop-seq cookbook): the satellite barcodes follow its

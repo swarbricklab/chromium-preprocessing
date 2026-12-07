@@ -19,7 +19,10 @@ gene in GX that the reference's GTF holds, and lie on that gene's strand. Per ba
     intact, which raises the all-read share in cell types rich in short mRNAs; a long gene has no such
     5' end within reach, so its share follows short cDNA and not the gene mix;
   - reads, and oligo reads at an annotated start, in ribosomal-protein genes (gene names matched by
-    the droplet table's ribosomal-protein pattern), for the capture's index.
+    the droplet table's ribosomal-protein pattern), for the capture's index;
+  - the reads and oligo reads, and the long-gene reads and oligo reads, that Cell Ranger places in an
+    exon (RE == E): an intronic read starts with the oligo more often than an exonic one, so the
+    shares over exonic reads leave a barcode's share of intronic reads out of the measure.
 
 Writes two tables:
   - droplets.preprocessing.short_cdna.tsv.gz: one row per barcode at or above the pass's floor of Gene
@@ -83,6 +86,10 @@ COUNTS = (
     "n_bam_reads_on_long_gene_tso",
     "n_bam_reads_on_ribosomal_protein_gene",
     "n_bam_reads_on_ribosomal_protein_gene_tso_at_start",
+    "n_bam_reads_on_gene_exon",
+    "n_bam_reads_on_gene_tso_exon",
+    "n_bam_reads_on_long_gene_exon",
+    "n_bam_reads_on_long_gene_tso_exon",
 )
 
 
@@ -187,14 +194,23 @@ class _Chunk:
             return
         row = self.counts.row(barcode)
         row[0] += 1
+        exon = view.tag("RE") == "E"
+        if exon:
+            row[7] += 1
         if kind & LONG:
             row[3] += 1
+            if exon:
+                row[9] += 1
         if kind & RIBOSOMAL_PROTEIN:
             row[5] += 1
         if view.tso_bases > 0:
             row[1] += 1
+            if exon:
+                row[8] += 1
             if kind & LONG:
                 row[4] += 1
+                if exon:
+                    row[10] += 1
             junction = record.reference_end if reverse else record.reference_start + 1
             window = self.window
             i = bisect.bisect_left(starts, junction - window)
@@ -300,6 +316,12 @@ def droplet_frame(counts, context, status, dictionary):
     df["share_bam_reads_on_long_gene_tso"] = _share(
         df["n_bam_reads_on_long_gene_tso"], df["n_bam_reads_on_long_gene"]
     )
+    df["share_bam_reads_on_gene_tso_exon"] = _share(
+        df["n_bam_reads_on_gene_tso_exon"], df["n_bam_reads_on_gene_exon"]
+    )
+    df["share_bam_reads_on_long_gene_tso_exon"] = _share(
+        df["n_bam_reads_on_long_gene_tso_exon"], df["n_bam_reads_on_long_gene_exon"]
+    )
     df["short_cdna_status"] = np.where(on_gene > 0, STATUS_ASSESSED, STATUS_NO_COVERAGE)
     return df[columns]
 
@@ -392,6 +414,12 @@ def population_frame(merged, context, status, dictionary):
             )
             row["share_population_bam_reads_on_long_gene_tso"] = share(
                 pooled["n_bam_reads_on_long_gene_tso"], pooled["n_bam_reads_on_long_gene"]
+            )
+            row["share_population_bam_reads_on_gene_tso_exon"] = share(
+                pooled["n_bam_reads_on_gene_tso_exon"], pooled["n_bam_reads_on_gene_exon"]
+            )
+            row["share_population_bam_reads_on_long_gene_tso_exon"] = share(
+                pooled["n_bam_reads_on_long_gene_tso_exon"], pooled["n_bam_reads_on_long_gene_exon"]
             )
         row["short_cdna_population_status"] = state
         rows.append(row)
