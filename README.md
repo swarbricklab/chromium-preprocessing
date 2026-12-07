@@ -983,6 +983,7 @@ The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profiles | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz`, `genes.preprocessing.ambient_rank_window.tsv.gz` and `genes.preprocessing.ambient_umi_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
+| Per barcode, every table on the droplet key joined into one frame | `load_droplets()` of `workflow/scripts/qc_read.py` ("Reading the tables" below) |
 
 A cohort copy covers the captures of the run's captures sheet. A capture processed in another output
 folder is not in it, and a run with one capture writes a copy with that capture's rows only.
@@ -1558,6 +1559,80 @@ rank window takes Cell Ranger 9.0.1's ambient ranks, and the UMI window's defaul
 DropletUtils `emptyDrops`' bound of 100 UMIs. Neither profile is Cell Ranger's ambient set,
 `emptyDrops`' ambient profile or SoupX's soup (1 to 99 UMIs by default). The run record lists the
 window under `parameters` (`ambient_umi_window`).
+### Reading the tables
+
+[`workflow/scripts/qc_read.py`](workflow/scripts/qc_read.py) reads the tables into pandas with each
+column typed from the column dictionary. No rule runs it. A consumer imports it by path from a
+checkout of the module, and it needs Python 3 with pandas (tested with pandas 2.1 and 2.2, NumPy
+1.26 and 2.1) and `check_qc_tables.py` beside it, which needs the standard library only:
+
+```python
+import sys
+sys.path.insert(0, "<module checkout>/workflow/scripts")
+import qc_read
+
+droplets = qc_read.load_droplets("<results>/summary/qc/<capture>")
+cells, missing = qc_read.join_counts(adata.obs_names, droplets)   # an AnnData object's cells
+adata.obs = adata.obs.join(cells)
+```
+
+- `read_table(path)` reads one table. Identifiers and categories become pandas text, `int` columns
+  nullable `Int64`, `bool` columns nullable `boolean` and `float` columns `float64`, and an empty
+  value is missing. So a capture id such as `0012` keeps its zeros, and a count never reads as
+  `12.0`. It stops on a header unlike the dictionary's, a value that does not parse as its type, or
+  a key written twice.
+- `load_droplets(folder)` gives one row per droplet candidate of `droplets.preprocessing`, with every
+  table of the droplet unit on the key (`capture_id`, `barcode`) joined in. The tables come from the
+  column dictionary, and what an absent row means comes from the capture's `run.json`, which records
+  each table's `absent_row_means` and the capture's status for it. A droplet candidate with no row
+  in a `zero` table gets 0 in each count, and a `see_columns` table is filled as its definitions say.
+  An `outside_domain` table leaves the values missing. Nothing is filled where the capture's status
+  for the table is not `assessed`. The sex markers become one column per marker of the run record
+  (`n_umi_on_sex_marker__XIST`), and the run split one column per flow cell. Each table adds
+  `has_row__<topic>` and `capture_status__<topic>`, and a table the run did not build adds its
+  columns empty, so frames of several captures stack. `keep_outside_rows=True` also keeps the rows of
+  a table's own domain that are not droplet candidates, such as barcodes with enough reads for the
+  BAM pass and fewer UMIs than the floor.
+- `value_status(frame, column)` gives the reason for each row's value: `assessed`, the capture's or
+  the row's status word (`status_column` in the dictionary), `no_row`, `not_built` or `empty`.
+- `join_counts(barcodes, droplets)` takes the columns of `DEFAULT_CELL_COLUMNS` (about 30, each
+  with a one-line reason in the file) for a list of barcodes, in the order given, and lists the
+  barcodes that have no row. An object of several captures gives a frame with `capture_id` and
+  `barcode` columns instead.
+
+The frame keeps pandas' nullable types. anndata 0.11 writes the `Int64` and `boolean` columns as
+they are and stores text columns as categories.
+
+In R, the same typing comes from reading each table with column types taken from the dictionary,
+so that an identifier stays text and an empty value is `NA`. An `int` column is read as a double,
+which holds counts beyond R's 32-bit integer exactly:
+
+```r
+library(readr)
+qc_columns <- read_tsv("<module checkout>/workflow/schemas/qc_columns.tsv", skip = 1, quote = "",
+                       na = character(), col_types = cols(.default = col_character()))
+read_qc_table <- function(path, dictionary = qc_columns) {
+  name <- sub("\\.tsv(\\.gz)?$", "", basename(path))
+  rows <- dictionary[dictionary$table == name, ]
+  types <- c(id = "c", category = "c", int = "d", float = "d", bool = "l")[rows$type]
+  table <- read_tsv(path, col_types = paste(types, collapse = ""), na = "", quote = "",
+                    progress = FALSE)
+  stopifnot(identical(names(table), rows$column))
+  table
+}
+cells <- as.data.frame(read_qc_table("<results>/summary/qc/<capture>/droplets.preprocessing.tsv.gz"))
+meta <- cells[match(colnames(seurat_object), cells$barcode), c("n_umi", "share_umi_mitochondrial")]
+rownames(meta) <- colnames(seurat_object)
+seurat_object <- Seurat::AddMetaData(seurat_object, meta)
+```
+
+With data.table, `fread(path, colClasses = setNames(classes, rows$column), na.strings = "", quote = "")`
+does the same, where `classes` maps the types to `character`, `double` and `logical`; a `.gz` file
+needs the R.utils package.
+
+A `share_` column is a proportion from 0 to 1. Seurat's `PercentageFeatureSet()` (`percent.mt`) and
+scanpy's `pct_counts_*` are percentages from 0 to 100, so multiply a share by 100 to compare it with
+them. An empty value is missing for the reason `value_status()` gives, never 0.
 
 ### References
 
