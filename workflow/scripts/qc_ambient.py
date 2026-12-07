@@ -391,3 +391,21 @@ def capture_table(capture_id, profile, mitochondrial, gex_umis, umi_floor):
         if column.startswith("n_") or column.endswith("_rank"):
             table[column] = table[column].astype("Int64")
     return table
+
+
+WINDOW_BARCODE_TABLE = "droplets.preprocessing.ambient_rank_window"
+
+
+def window_barcode_table(capture_id, profile, barcodes, gex_umis):
+    """One row per barcode of the profile's rank window, with its Gene Expression UMIs: every barcode
+    of the window, those under the UMI floor and those with no UMI included, so a reader of this
+    table needs no raw matrix. No row when the window is empty. barcodes and gex_umis: the raw
+    matrix's axis and its UMIs per barcode."""
+    rows = np.flatnonzero(profile.window.in_window)
+    return pd.DataFrame(
+        {
+            "capture_id": capture_id,
+            "barcode": np.asarray(barcodes)[rows],
+            "n_ambient_rank_window_barcode_umi": np.asarray(gex_umis, dtype=np.int64)[rows],
+        }
+    )

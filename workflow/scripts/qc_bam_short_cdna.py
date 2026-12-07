@@ -25,6 +25,10 @@ Writes two tables:
   - droplets.preprocessing.short_cdna.tsv.gz: one row per barcode at or above the pass's floor of Gene
     Expression reads, with the counts and four shares. Compare barcodes within one capture: between
     captures the share moves with the library preparation as well as the RNA.
+  - barcode_populations.preprocessing.short_cdna.tsv, with the setting population_tables (the rule sets
+    it when the populations accumulator, qc_bam_populations.py, is registered): one row per barcode
+    population, the per-barcode counts summed over the population's barcodes (every barcode with a
+    counted read, not only those at the floor) and the four shares pooled.
   - captures.preprocessing.short_cdna.tsv: one row per capture. Deep cells are Cell Ranger's cells
     with at least the deep_cell_quantile (default 0.5, the lower median) of the cells' Gene Expression
     reads in the BAM; the other cells are shallow. Pooled over deep cells: the counts, the oligo
@@ -47,17 +51,20 @@ import re
 import numpy as np
 import pandas as pd
 
+import qc_bam_populations
 from qc_bam_pass import Accumulator as _Base
 from qc_bam_pass import KeyCounts, MergedCounts
 from qc_io import (
     STATUS_ASSESSED,
     STATUS_NO_COVERAGE,
+    STATUS_NOT_ASSESSED,
     STATUS_PRECONDITION_NOT_MET,
     write_table,
 )
 
 DROPLETS = "droplets.preprocessing.short_cdna"
 CAPTURES = "captures.preprocessing.short_cdna"
+POPULATIONS = "barcode_populations.preprocessing.short_cdna"
 THREE_PRIME_PREFIX = "SC3P"
 DEFAULTS = {
     "long_gene_bases": 20000,
@@ -215,6 +222,8 @@ class Accumulator(_Base):
 
     def __init__(self, settings, inputs, layout):
         super().__init__({**DEFAULTS, **(settings or {})}, inputs, layout)
+        if self.settings.get("population_tables"):
+            self.tables = (DROPLETS, CAPTURES, POPULATIONS)
         self.long_gene_bases = int(self.settings["long_gene_bases"])
         self.window = int(self.settings["start_window"])
         self.quantile = float(self.settings["deep_cell_quantile"])
@@ -258,6 +267,9 @@ class Accumulator(_Base):
             columns=[c.column for c in dictionary[CAPTURES]], dtype=object,
         )
         write_table(frame, paths[CAPTURES], CAPTURES, dictionary)
+        if POPULATIONS in self.tables:
+            frame = population_frame(merged, context, status, dictionary)
+            write_table(frame, paths[POPULATIONS], POPULATIONS, dictionary)
 
 
 def _share(numerator, denominator):
@@ -344,3 +356,43 @@ def capture_row(counts, context, status, cells, quantile, genes):
         pooled_shallow["n_bam_reads_on_long_gene_tso"], pooled_shallow["n_bam_reads_on_long_gene"]
     )
     return row
+
+
+def population_frame(merged, context, status, dictionary):
+    """One row per barcode population: the counts summed over its barcodes and the shares pooled.
+    no_corrected_barcode is not_assessed, since a counted read carries a CB tag."""
+    columns = [c.column for c in dictionary[POPULATIONS]]
+    sums = None
+    if status == STATUS_ASSESSED and context.populations is not None:
+        sums = context.populations.sum_by_population(
+            merged.keys(), merged.array(), np.zeros(len(COUNTS), dtype=np.int64)
+        )
+    rows = []
+    for population in qc_bam_populations.POPULATIONS:
+        row = {"capture_id": context.capture_id, "barcode_population": population}
+        state = qc_bam_populations.population_status(context, population) if status == STATUS_ASSESSED else status
+        if state == STATUS_ASSESSED and population == qc_bam_populations.NO_BARCODE:
+            state = STATUS_NOT_ASSESSED
+        if state == STATUS_ASSESSED:
+            pooled = dict(zip(COUNTS, (int(v) for v in sums[population])))
+            on_gene = pooled["n_bam_reads_on_gene"]
+            state = STATUS_ASSESSED if on_gene else STATUS_NO_COVERAGE
+            for column, value in pooled.items():
+                row["n_population_" + column[2:]] = value
+
+            def share(numerator, denominator):
+                return numerator / denominator if denominator else None
+
+            row["share_population_bam_reads_on_gene_tso"] = share(pooled["n_bam_reads_on_gene_tso"], on_gene)
+            row["share_population_bam_reads_on_gene_tso_at_start"] = share(
+                pooled["n_bam_reads_on_gene_tso_at_start"], on_gene
+            )
+            row["share_population_bam_reads_on_gene_tso_internal"] = share(
+                pooled["n_bam_reads_on_gene_tso"] - pooled["n_bam_reads_on_gene_tso_at_start"], on_gene
+            )
+            row["share_population_bam_reads_on_long_gene_tso"] = share(
+                pooled["n_bam_reads_on_long_gene_tso"], pooled["n_bam_reads_on_long_gene"]
+            )
+        row["short_cdna_population_status"] = state
+        rows.append(row)
+    return pd.DataFrame([[r.get(c) for c in columns] for r in rows], columns=columns, dtype=object)

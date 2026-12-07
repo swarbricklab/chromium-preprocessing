@@ -24,7 +24,7 @@ Checks the pass makes before it writes anything:
     looked up in the raw matrix's barcode list; when more than BARCODE_CHECK_MAX_SHARE of them are
     not in it, the BAM is most likely another capture's and the pass stops at once. After those
     records the pass only counts, in every chunk, the Gene Expression reads whose CB is not in the
-    list (kept in the engine's counts and logged; no table holds it);
+    list (the capture row's n_bam_pass_reads_gene_expression_barcode_not_in_list);
   - each chunk reads as many records as the BAM index counts for its contig (mapped and placed
     unmapped records), and the unplaced chunk as many as the index's unplaced count;
   - every process returns its result: a process that dies (killed, out of memory) or raises ends
@@ -47,6 +47,13 @@ An accumulator that reads many tags of every record sets `reads_all_tags = True`
 each record through TagDictView, which reads all the tags at once.
 A ReadView field another accumulator needs is a new cached property here (and on TagDictView, which
 serves every tag from one dict), or `view.tag(name)`; `view.tags` gives the record's tags as a dict.
+An accumulator that reads no record (its tables come from the engine's own counts and its inputs)
+returns None from `start_chunk`: the pass then calls nothing of it per record.
+
+Barcode populations. An accumulator with an attribute `barcode_populations` (qc_bam_populations.py)
+gives the capture's populations, set before the pass; write() then finds them in `context.populations`
+(None when no such accumulator is registered), so any accumulator can sum its per-barcode counts by
+population.
 
 The functions below take paths, plain values and ReadView-like objects, so the unit tests need no
 BAM; only `read_layout` and `read_chunk` import pysam.
@@ -515,7 +522,8 @@ class Accumulator:
 
     def start_chunk(self, chunk):
         """An object with add(view), called for every record of the chunk, and result(), whose
-        return value (integers only, picklable) is sent back to the main process."""
+        return value (integers only, picklable) is sent back to the main process; or None for an
+        accumulator that reads no record, whose chunk result is then None."""
         raise NotImplementedError
 
     def empty(self):
@@ -532,12 +540,16 @@ class Accumulator:
 
 
 Context = collections.namedtuple(
-    "Context", "capture_id status layout min_reads barcode_reads floor_barcodes"
+    "Context",
+    "capture_id status layout min_reads barcode_reads floor_barcodes populations reads_without_barcode",
+    defaults=(None, None),
 )
 Context.__doc__ = """What every accumulator's write() is given. status: assessed, bam_not_produced or
 unavailable_in_source_run (no Gene Expression read group in the headers). barcode_reads: a pandas
 Series of Gene Expression reads per barcode, every barcode with one. floor_barcodes: the barcodes
-with at least min_reads of them, sorted: the rows of a per-barcode table."""
+with at least min_reads of them, sorted: the rows of a per-barcode table. populations: the capture's
+barcode populations (qc_bam_populations.Populations), or None when no accumulator gives them.
+reads_without_barcode: Gene Expression reads without a CB tag, or None before the pass."""
 
 
 def load_accumulators(specs, named_inputs, layout):
@@ -613,7 +625,7 @@ def read_records(records, chunk, layout, accumulators, view_class=None):
     chunk's index count."""
     core = CoreChunk(layout.barcode_list)
     states = [acc.start_chunk(chunk) for acc in accumulators]
-    adders = [state.add for state in states]
+    adders = [state.add for state in states if state is not None]
     core_add = core.add
     view_class = view_class or view_class_for(accumulators)
     for record in records:
@@ -626,7 +638,7 @@ def read_records(records, chunk, layout, accumulators, view_class=None):
         raise ChunkCountMismatch(
             f"{chunk.path} {chunk.contig}: read {n} records, the BAM index counts {chunk.index_records}"
         )
-    return core.result(), [state.result() for state in states]
+    return core.result(), [state.result() if state is not None else None for state in states]
 
 
 def read_chunk(chunk, layout, accumulators):
@@ -794,6 +806,12 @@ def capture_row(capture_id, status, layout, chunk_counts, barcode_reads, min_rea
             "n_bam_pass_reads_gene_expression_without_barcode": total[
                 "reads_gene_expression_without_barcode"
             ],
+            # Counted only when the pass was given the raw matrix's barcode list.
+            "n_bam_pass_reads_gene_expression_barcode_not_in_list": (
+                total["reads_gene_expression_barcode_not_in_list"]
+                if layout.barcode_list is not None
+                else None
+            ),
             "n_bam_pass_barcodes_gene_expression": int(len(barcode_reads)),
             "n_bam_pass_barcodes_at_or_above_floor": int(len(floor)),
             "n_bam_pass_reads_in_barcodes_at_or_above_floor": int(floor.sum()),
@@ -915,7 +933,15 @@ def main(bams, outputs, capture_id, accumulator_specs, min_reads=DEFAULT_MIN_REA
         if status == STATUS_ASSESSED
         else pd.Index([], dtype=object)
     )
-    context = Context(capture_id, status, layout, int(min_reads), barcode_reads, floor_barcodes)
+    populations = next(
+        (a.barcode_populations for a in accumulators if getattr(a, "barcode_populations", None) is not None),
+        None,
+    )
+    reads_without_barcode = sum(c["reads_gene_expression_without_barcode"] for _, c in chunk_counts)
+    context = Context(
+        capture_id, status, layout, int(min_reads), barcode_reads, floor_barcodes, populations,
+        reads_without_barcode,
+    )
     for acc, state in zip(accumulators, merged):
         acc.write(state, context, {t: paths[t] for t in acc.tables}, dictionary)
     row = capture_row(capture_id, status, layout, chunk_counts, barcode_reads, int(min_reads))
