@@ -993,6 +993,7 @@ The units are `captures`, `capture_pairs`, `read_groups`, `umi_bins`, `flowcells
 | Reads of satellite edits per capture, for the cells and the decoys | `summary/captures.preprocessing.satellite_edits.tsv` |
 | Reads, molecules with one read, non-transcriptomic molecules and mitochondrial UMIs per UMI bin, for all barcodes and for Cell Ranger's cells | `summary/umi_bins.preprocessing.molecules.tsv` |
 | The sex markers each capture's reference holds | `summary/captures.preprocessing.sex_markers.tsv` |
+| Medians over each capture's Cell Ranger cells: UMIs, genes, reads, mitochondrial share and two BAM-pass shares | `summary/captures.preprocessing.cells.tsv` |
 | Which captures shared a lane | `summary/lane_mates.preprocessing.tsv` |
 | Per barcode, and per gene of the ambient profiles | `summary/qc/<capture>/droplets.preprocessing*.tsv.gz`, `genes.preprocessing.ambient_rank_window.tsv.gz` and `genes.preprocessing.ambient_umi_window.tsv.gz`, one file per capture |
 | What each table was built from | `summary/qc/run.json`, then `summary/qc/<capture>/run.json` |
@@ -1651,6 +1652,54 @@ rank window takes Cell Ranger 9.0.1's ambient ranks, and the UMI window's defaul
 DropletUtils `emptyDrops`' bound of 100 UMIs. Neither profile is Cell Ranger's ambient set,
 `emptyDrops`' ambient profile or SoupX's soup (1 to 99 UMIs by default). The run record lists the
 window under `parameters` (`ambient_umi_window`).
+
+### Medians over a capture's called cells
+
+`summary/qc/<capture>/captures.preprocessing.cells.tsv` (rule `qc_capture_cells`) has one row per
+capture with the median, over Cell Ranger's cells (`is_cellranger_cell` true), of seven columns that
+the per-barcode tables already hold. It sets no threshold and adds no measure. Its unit is
+`captures`, so every capture's row is also in the cohort copy, `summary/captures.preprocessing.cells.tsv`.
+
+| Column | Median of | From |
+|--------|-----------|------|
+| `median_n_umi_of_cells` | `n_umi` | `droplets.preprocessing` |
+| `median_n_genes_of_cells` | `n_genes` | `droplets.preprocessing` |
+| `median_n_reads_of_cells` | `n_reads` | `droplets.preprocessing` |
+| `median_n_molecules_off_mitochondrial_of_cells` | `n_molecules_off_mitochondrial` | `droplets.preprocessing` |
+| `median_share_umi_mitochondrial_of_cells` | `share_umi_mitochondrial` | `droplets.preprocessing` |
+| `median_share_bam_reads_unmapped_of_cells` | `share_bam_reads_unmapped` | `droplets.preprocessing.mismatches` (BAM pass) |
+| `median_share_bam_reads_intronic_off_mitochondrial_of_cells` | `share_bam_reads_intronic_off_mitochondrial` | `droplets.preprocessing.read_classes` (BAM pass, read classes) |
+
+The median is the middle value of the cells that have a value, or the mean of the two middle values
+when their number is even: cells of 100, 150, 200 and 301 UMIs give 175. A cell with no value is
+left out, such as a cell with no row in a BAM-pass table because it has fewer Gene Expression reads
+than `params.qc.bam-pass.read-floor`. Three counts say how many cells each median is over:
+
+- `n_cellranger_cells_summarised`, the cells behind the five medians of the droplet table, equals
+  `n_cellranger_cells` of the capture table, and the table check compares the two.
+- `n_cellranger_cells_with_share_bam_reads_unmapped` and
+  `n_cellranger_cells_with_share_bam_reads_intronic_off_mitochondrial` count the cells behind the two
+  BAM-pass medians.
+
+Each group of columns has a status, and a median that is not assessed is empty, never 0:
+
+- `cells_summary_status` is `no_coverage` when Cell Ranger called no cell.
+- `cells_mismatches_status` and `cells_read_classes_status` are `not_assessed` when
+  `params.qc.bam-pass.enabled` (or, for the second, `params.qc.bam-pass.read-classes.enabled`) is
+  false, and the rule then does not ask for the BAM pass's tables. They are `bam_not_produced` when
+  the run keeps no BAM, the pass's own `unavailable_in_source_run` when its BAMs name no Gene
+  Expression read group, and `no_coverage` when no called cell has a value.
+
+A median hides the shallow tail: half the cells reach it, whatever the spread below. The spread is in
+the droplet table, one row per barcode. Every median is written in the module's float format, six
+significant figures, so a median of 100,000 or more loses a half.
+
+`median_n_umi_of_cells` and `median_n_genes_of_cells` recompute the statistics of Cell Ranger's
+metrics Median UMI Counts per Cell and Median Genes per Cell from the droplet table (References
+gives the check). Cell Ranger writes them as whole numbers, while a median of an even number of
+cells here can end in .5. The other five medians are the module's own summaries of columns defined
+above. `median_n_reads_of_cells` counts only the reads of a cell's Gene Expression molecules, so it
+is not Cell Ranger's Mean Reads per Cell, which divides every read of the library by the cells.
 ### Reading the tables
 
 [`workflow/scripts/qc_read.py`](workflow/scripts/qc_read.py) reads the tables into pandas with each
@@ -1772,6 +1821,13 @@ says whether the module runs it, re-implements it with a check against it, or fo
   distance for patterned flow cells and follows it loosely; Picard is not run.
 - Drop-seq tools `DetectBeadSynthesisErrors` (Drop-seq cookbook): the satellite barcodes follow its
   bead synthesis errors loosely; the tools are not run.
+- Cell Ranger 9.0.1's metrics Median UMI Counts per Cell and Median Genes per Cell: the capture
+  medians `median_n_umi_of_cells` and `median_n_genes_of_cells` re-implement them from the droplet
+  table, checked against the metrics summary Cell Ranger wrote for each capture (its Gene Expression
+  rows in multi) on the test data's five captures and on 165 count captures of one cohort run. Every
+  value agrees once a median that ends in .5 is rounded to the nearest even whole number, as Cell
+  Ranger writes it: on the 165 captures, 135 UMI and 140 gene medians are equal as written, and the
+  other 30 and 25 are such halves.
 
 ## Tests
 
