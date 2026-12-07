@@ -1,16 +1,20 @@
 #!/usr/bin/env Rscript
 # Predemux Script 5: Per-barcode sex typing (chrY panel + XIST)
 #
-# Emits one row per (filtered) barcode classifying it as
-#   male       chrY panel detected, XIST not
-#   female     XIST detected, chrY panel not
-#   ambiguous  BOTH detected -> conflict / likely cross-sex doublet
-#   no_signal  callable depth but NEITHER detected (XIST/chrY dropout)
-#   low_quality too shallow to sex-type (below min UMI / gene depth)
-# from chrY-unique gene expression and XIST, plus the continuous, signed
-# `sex_score` and the raw counts so thresholds can be re-tuned downstream
-# (strict for spike-in removal, lenient for QC) without re-running anything
-# upstream.
+# Writes one row per (filtered) barcode. A side (the chrY panel, or XIST) is
+# "supported" when its counts per 10,000 UMIs (CP10K) reach chrY-min-cp10k or
+# xist-min-cp10k AND it holds min-marker-umis UMIs or more. The first rule that
+# applies sets `sex_marker_evidence`, and `sex_call` follows from it:
+#   1. both sides supported   mixed_marker_signal  ambiguous (likely cross-sex doublet)
+#   2. chrY supported         y_supported          male
+#   3. XIST supported         xist_supported       female
+#   4. any marker UMI         low_support          low_support
+#   5. no marker UMI          no_signal            no_signal
+# A cell under min-umi UMIs or min-genes genes gets `sex_call` low_quality and
+# keeps its `sex_marker_evidence`. Example, a cell of 5,000 UMIs with defaults:
+# 1 chrY UMI and 0 XIST is low_support; 2 chrY and 1 XIST is male; 2 and 2 is
+# ambiguous. The raw counts and the continuous, signed `sex_score` are written
+# too, so a reader can apply another rule without re-running anything upstream.
 #
 # WHY HERE / WHAT IT READS
 #   Runs on the KEPT predemux filtered 10x matrix
@@ -27,11 +31,10 @@
 #     - chrY_score = log1p(CP10K over the chrY-unique panel)  [depth-normalised]
 #     - xist_score = log1p(CP10K of XIST)                     [depth-normalised]
 #     - sex_score  = chrY_score - xist_score  (>0 male-leaning, <0 female-leaning)
-#     - sex_call   from presence of chrY vs XIST signal, with an explicit
-#                  `ambiguous` class (both present = possible cross-sex doublet,
-#                  or neither present = undetermined) and a `low_quality` class
-#                  for cells too shallow to call.
-#     - confidence = |sex_score|, the margin from the chrY==XIST boundary.
+#     - sex_marker_evidence and sex_call by the ordered rule above
+#                  (classify_sex() below).
+#     - confidence = |sex_score|, the margin from the chrY==XIST boundary. It is
+#                  a score, not a probability, and NA for a low_quality cell.
 #   The reference (refdata-gex-GRCh38-2020-A) hard-masks the chrY PAR, so PAR
 #   reads map to chrX and the chrY-unique panel is clean of that false positive.
 
@@ -46,6 +49,29 @@ suppressPackageStartupMessages({
 # --- Default chrY-unique markers (present & PAR-clean on GRCh38-2020-A) ---
 DEFAULT_CHRY_MARKERS <- "RPS4Y1,DDX3Y,UTY,USP9Y,EIF1AY,KDM5D"
 DEFAULT_XIST_GENE    <- "XIST"
+
+# The sex rule, on plain vectors (one element per cell). It reads no file and no
+# setting, so .tests/unit/test_pdmx_sex.R takes it from this file and calls it
+# without a matrix. Returns a data frame with `sex_marker_evidence` and `sex_call`.
+classify_sex <- function(chrY_counts, xist_counts, chrY_cp10k, xist_cp10k, callable,
+                         chry_min_cp10k, xist_min_cp10k, min_marker_umis) {
+  y_supported <- chrY_cp10k >= chry_min_cp10k & chrY_counts >= min_marker_umis
+  x_supported <- xist_cp10k >= xist_min_cp10k & xist_counts >= min_marker_umis
+  any_marker  <- (chrY_counts + xist_counts) > 0
+  evidence <- as.character(
+    ifelse(y_supported & x_supported, "mixed_marker_signal",   # 1
+    ifelse(y_supported,               "y_supported",           # 2
+    ifelse(x_supported,               "xist_supported",        # 3
+    ifelse(any_marker,                "low_support",           # 4
+                                      "no_signal")))))         # 5
+  call_of_evidence <- c(mixed_marker_signal = "ambiguous", y_supported = "male",
+                        xist_supported = "female", low_support = "low_support",
+                        no_signal = "no_signal")
+  sex_call <- unname(call_of_evidence[evidence])
+  sex_call[!callable] <- "low_quality"
+  data.frame(sex_marker_evidence = evidence, sex_call = as.character(sex_call),
+             stringsAsFactors = FALSE)
+}
 
 # Pull defaults from the Snakemake object when present, but fall back to NA when
 # run standalone (Rscript pdmx_sex.R --input-dir ... --output-csv ...) so the
@@ -88,6 +114,10 @@ arguments <- arg_parser("Per-barcode sex typing from chrY panel + XIST") %>%
                help = "XIST CP10K at/above which XIST is considered 'present'.",
                type = "numeric",
                default = sm_slot("params", "xist_min_cp10k")) %>%
+  add_argument("--min-marker-umis",
+               help = "Marker UMIs a side needs, on top of its CP10K test, to count as supported (integer, at least 1).",
+               type = "numeric",
+               default = sm_slot("params", "min_marker_umis")) %>%
   add_argument("--chry-markers",
                help = "Comma-separated chrY-unique gene symbols.",
                type = "character",
@@ -107,12 +137,17 @@ if (is.na(arguments$min_umi))        arguments$min_umi        <- 200
 if (is.na(arguments$min_genes))      arguments$min_genes      <- 100
 if (is.na(arguments$chry_min_cp10k)) arguments$chry_min_cp10k <- 1.0
 if (is.na(arguments$xist_min_cp10k)) arguments$xist_min_cp10k <- 1.0
+if (is.na(arguments$min_marker_umis)) arguments$min_marker_umis <- 2
 if (is.na(arguments$chry_markers))   arguments$chry_markers   <- DEFAULT_CHRY_MARKERS
 if (is.na(arguments$xist_gene))      arguments$xist_gene      <- DEFAULT_XIST_GENE
 
 # --- Validation ---
 if (is.na(arguments$input_dir) || is.na(arguments$output_csv)) {
   stop("Input dir (--input-dir) and output CSV (--output-csv) must be supplied.", call. = FALSE)
+}
+if (arguments$min_marker_umis < 1 || arguments$min_marker_umis != round(arguments$min_marker_umis)) {
+  stop(sprintf("--min-marker-umis must be a whole number of at least 1, got %s.",
+               arguments$min_marker_umis), call. = FALSE)
 }
 
 # --- Logging Setup ---
@@ -134,14 +169,16 @@ min_umi        <- arguments$min_umi
 min_genes      <- arguments$min_genes
 chry_min_cp10k <- arguments$chry_min_cp10k
 xist_min_cp10k <- arguments$xist_min_cp10k
+min_marker_umis <- arguments$min_marker_umis
 chry_markers   <- trimws(strsplit(arguments$chry_markers, ",")[[1]])
 chry_markers   <- chry_markers[nzchar(chry_markers)]
 xist_gene      <- arguments$xist_gene
 
 # Column schema for the per-barcode output (kept identical for the empty case).
+# sex_marker_evidence is last, so every earlier column keeps its position.
 SEX_COLS <- c("barcode", "capture_id", "chrY_counts", "chrY_score",
               "xist_counts", "xist_score", "n_umi", "n_genes",
-              "sex_score", "sex_call", "confidence")
+              "sex_score", "sex_call", "confidence", "sex_marker_evidence")
 
 empty_sex_table <- function() {
   tibble(
@@ -149,7 +186,8 @@ empty_sex_table <- function() {
     chrY_counts = numeric(), chrY_score = numeric(),
     xist_counts = numeric(), xist_score = numeric(),
     n_umi = numeric(), n_genes = integer(),
-    sex_score = numeric(), sex_call = character(), confidence = numeric()
+    sex_score = numeric(), sex_call = character(), confidence = numeric(),
+    sex_marker_evidence = character()
   )[, SEX_COLS]
 }
 
@@ -199,8 +237,8 @@ message(sprintf("Starting sex typing for capture: %s", capture_id))
 message(sprintf("Input matrix dir: %s", input_dir))
 message(sprintf("chrY markers: %s", paste(chry_markers, collapse = ", ")))
 message(sprintf("XIST gene: %s", xist_gene))
-message(sprintf("Thresholds: min_umi=%s, min_genes=%s, chrY>=%s CP10K, XIST>=%s CP10K",
-                min_umi, min_genes, chry_min_cp10k, xist_min_cp10k))
+message(sprintf("Thresholds: min_umi=%s, min_genes=%s, chrY>=%s CP10K, XIST>=%s CP10K, marker UMIs>=%s",
+                min_umi, min_genes, chry_min_cp10k, xist_min_cp10k, min_marker_umis))
 
 tryCatch({
   counts <- read_10x_dir(input_dir)
@@ -248,21 +286,18 @@ tryCatch({
     sex_score   <- chrY_score - xist_score
 
     # --- Classify ---
-    # Five classes, keeping "conflict" and "no evidence" distinct — they mean
-    # opposite things: `ambiguous` is a genuine both-signals conflict (a likely
-    # cross-sex doublet), whereas `no_signal` is a callable-depth cell that
-    # simply captured neither XIST nor any chrY marker (single-lncRNA / small
-    # panel dropout, ~no threshold can rescue it). Collapsing them hides the
-    # small, informative conflict class behind a large dropout class.
-    callable  <- (n_umi_vec >= min_umi) & (n_genes_vec >= min_genes)
-    male_ev   <- chrY_cp10k >= chry_min_cp10k
-    female_ev <- xist_cp10k >= xist_min_cp10k
-
-    sex_call <- rep("no_signal", n_cells)                       # callable, neither detected
-    sex_call[callable &  male_ev & !female_ev] <- "male"
-    sex_call[callable & !male_ev &  female_ev] <- "female"
-    sex_call[callable &  male_ev &  female_ev] <- "ambiguous"   # both -> conflict/doublet
-    sex_call[!callable] <- "low_quality"                        # too shallow to sex-type
+    # `ambiguous` (both sides supported, a likely cross-sex doublet),
+    # `low_support` (a marker UMI, too few to support a side) and `no_signal`
+    # (no marker UMI) stay distinct: they mean different things.
+    callable <- (n_umi_vec >= min_umi) & (n_genes_vec >= min_genes)
+    calls <- classify_sex(chrY_counts = as.numeric(chrY_counts),
+                          xist_counts = as.numeric(xist_counts),
+                          chrY_cp10k = chrY_cp10k, xist_cp10k = xist_cp10k,
+                          callable = callable,
+                          chry_min_cp10k = chry_min_cp10k,
+                          xist_min_cp10k = xist_min_cp10k,
+                          min_marker_umis = min_marker_umis)
+    sex_call <- calls$sex_call
 
     confidence <- abs(sex_score)
     confidence[!callable] <- NA_real_
@@ -278,16 +313,21 @@ tryCatch({
       n_genes     = as.integer(n_genes_vec),
       sex_score   = sex_score,
       sex_call    = sex_call,
-      confidence  = confidence
+      confidence  = confidence,
+      sex_marker_evidence = calls$sex_marker_evidence
     )[, SEX_COLS]
 
     write_csv(out, output_csv)
 
     tab <- table(factor(sex_call,
-                        levels = c("male", "female", "ambiguous", "no_signal", "low_quality")))
-    message(sprintf("Sex calls for %s: male=%d, female=%d, ambiguous=%d, no_signal=%d, low_quality=%d (of %d cells)",
+                        levels = c("male", "female", "ambiguous", "low_support", "no_signal", "low_quality")))
+    message(sprintf("Sex calls for %s: male=%d, female=%d, ambiguous=%d, low_support=%d, no_signal=%d, low_quality=%d (of %d cells)",
                     capture_id, tab[["male"]], tab[["female"]], tab[["ambiguous"]],
-                    tab[["no_signal"]], tab[["low_quality"]], n_cells))
+                    tab[["low_support"]], tab[["no_signal"]], tab[["low_quality"]], n_cells))
+    ev <- table(factor(calls$sex_marker_evidence,
+                       levels = c("mixed_marker_signal", "y_supported", "xist_supported", "low_support", "no_signal")))
+    message(sprintf("Marker evidence for %s: %s", capture_id,
+                    paste(sprintf("%s=%d", names(ev), as.integer(ev)), collapse = ", ")))
     message(sprintf("Saved sex calls to: %s", output_csv))
     message(sprintf("Successfully completed sex typing for capture: %s", capture_id))
   }
