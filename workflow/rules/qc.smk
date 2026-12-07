@@ -426,6 +426,7 @@ QC_TABLES = [
     QcTable("captures.preprocessing.lanes.tsv", rule="qc_bam_pass", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.lanes.lane_split_status", enabled=QC_BAM_PASS),
     QcTable("droplets.preprocessing.lanes.tsv.gz", rule="qc_bam_pass", domain="barcodes_at_or_above_bam_read_floor_of_captures_on_two_or_more_lanes", absent_row_means="outside_domain", capture_status="captures.preprocessing.lanes.lane_split_status", enabled=QC_BAM_PASS),
     QcTable("read_classes.preprocessing.populations.tsv", rule="qc_bam_pass", domain="barcode_populations_by_read_class_of_dictionary", absent_row_means="not_applicable", capture_status="captures.preprocessing.bam_pass.bam_pass_status", enabled=QC_READ_CLASSES),
+    QcTable("captures.preprocessing.cells.tsv", rule="qc_capture_cells", domain="capture", absent_row_means="not_applicable", capture_status="captures.preprocessing.cells.cells_summary_status"),
 ]
 
 
@@ -1384,3 +1385,48 @@ rule qc_satellites:
         "../envs/qc.yaml"
     script:
         "../scripts/qc_satellites.py"
+
+
+# --- Medians over a capture's called cells ---------------------------------------------------------
+def _qc_capture_cells_inputs(wildcards):
+    """
+    The droplet table; and, when the run builds them (params.qc.bam-pass.enabled, BAMs kept), the BAM
+    pass's capture row and its mismatch table, with its read-class table when
+    params.qc.bam-pass.read-classes.enabled is true. They are plain inputs: a new pass re-runs this
+    rule, while nothing this rule writes is an input of the pass.
+    """
+    inputs = {"droplets": expand(qc_table("droplets.preprocessing").path, capture=wildcards.capture)[0]}
+    if QC_BAM_PASS and QC_CREATE_BAM:
+        tables = [
+            ("bam_pass", "captures.preprocessing.bam_pass"),
+            ("mismatches", "droplets.preprocessing.mismatches"),
+        ]
+        if QC_READ_CLASSES:
+            tables.append(("read_classes", "droplets.preprocessing.read_classes"))
+        for key, table in tables:
+            inputs[key] = expand(qc_table(table).path, capture=wildcards.capture)[0]
+    return inputs
+
+
+rule qc_capture_cells:
+    """
+    One row per capture: the median, over Cell Ranger's cells, of the droplet table's UMIs, genes,
+    reads, UMIs outside the mitochondrial gene set and mitochondrial share, and, when the BAM pass
+    is built, of the unmapped share and the intronic share without the mitochondrial genes, with the
+    number of cells behind each median. A median whose source was not built is empty with a status.
+    """
+    input:
+        unpack(_qc_capture_cells_inputs)
+    output:
+        table = qc_table("captures.preprocessing.cells").path
+    log:
+        log_dir/"qc/qc_capture_cells/{capture}.log"
+    params:
+        # The status of the BAM-pass medians when the pass's tables are not inputs, and of the
+        # read-class median when only the read classes are off.
+        bam_status = "not_assessed" if QC_CREATE_BAM else "bam_not_produced",
+        read_classes_off_status = "not_assessed"
+    conda:
+        "../envs/qc.yaml"
+    script:
+        "../scripts/qc_capture_cells.py"

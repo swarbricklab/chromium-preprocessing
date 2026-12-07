@@ -192,3 +192,7 @@ set-resources:
         mem: "8GB"  # measured 5.0 GB peak and 327 s of CPU on a molecule file of 343 million Gene Expression molecules, 80 million of them in uncalled barcodes (about 60 bytes per uncalled molecule); 0.9 to 2.6 GB and 7 to 193 s on five files with 4.4 to 24 million molecules in uncalled barcodes
         runtime: "60m"
         queue: "normalsr"
+    qc_capture_cells:
+        threads: "1"
+        mem: "2GB"  # measured at most 585 MB peak and 1 to 7 s of wall time per capture over 165 captures of up to 408,642 droplet candidates (BAM-pass tables included)
+        runtime: "10m"

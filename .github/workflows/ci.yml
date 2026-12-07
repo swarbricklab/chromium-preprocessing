@@ -76,6 +76,7 @@ jobs:
           python .tests/unit/test_qc_bam_populations.py
           python .tests/unit/test_qc_bam_off_mitochondrial.py
           python .tests/unit/test_qc_bam_lanes.py
+          python .tests/unit/test_qc_capture_cells.py
 
       # The workflow profile is YTE-templated and reads $WORKFLOW_ROOT; the
       # cellranger rules reference {resources.jobmode}, normally supplied by the
