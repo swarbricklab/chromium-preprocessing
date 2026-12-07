@@ -18,8 +18,9 @@ rule predemux_convert_to_seurat:
     """
     input:
         # Input does not depend on whether 'count' or 'multi' was run.
-        # since both use the rule `restructure_h5`
-        filtered_mat = rules.restructure_h5.output.mat
+        # since both use the rule `restructure_h5`.
+        # A path (str), not the rule's output object: see predemux_sex_calls.
+        filtered_mat = str(rules.restructure_h5.output.mat)
     output:
         rds = temp(out_dir/"predemux/rds/{capture}.rds")
     log:
@@ -42,7 +43,8 @@ rule predemux_filter_seurat:
     written under <results>/predemux/tmp/<capture> and moved in when complete.
     """
     input:
-        rds = rules.predemux_convert_to_seurat.output.rds
+        # A path (str), not the rule's output object: see predemux_sex_calls.
+        rds = str(rules.predemux_convert_to_seurat.output.rds)
     output:
         # For compatability with features.tsv.gz replacement, we specify exact files
         # rather than the directory function and output directory
@@ -70,7 +72,8 @@ rule predemux_gather_qc_metrics:
     across a predefined range of thresholds. Saves results to CSV files for reporting.
     """
     input:
-        rds = rules.predemux_convert_to_seurat.output.rds
+        # A path (str), not the rule's output object: see predemux_sex_calls.
+        rds = str(rules.predemux_convert_to_seurat.output.rds)
     output:
         genes_csv = temp(out_dir/"predemux/qc/metrics/{capture}_genes.csv"),
         mito_csv = temp(out_dir/"predemux/qc/metrics/{capture}_mito.csv"),
@@ -145,13 +148,14 @@ rule copy_original_features:
     them reconciles the two. In count mode every row is already Gene Expression (no-op).
     """
     input:
-        features = rules.restructure_counts.output.filtered_feat,
+        # Paths (str), not the rules' output objects: see predemux_sex_calls.
+        features = str(rules.restructure_counts.output.filtered_feat),
         # The filter's kept files by name, to run after it. Its whole output list also holds the
         # temp() table of discarded cells, which is gone once a run finishes: asking for that
         # table here re-planned the Seurat conversion and the filter of a finished capture
         # whenever this rule, or one of the filter's own files, was asked for.
-        barcodes = rules.predemux_filter_seurat.output.barcodes,
-        matrix = rules.predemux_filter_seurat.output.matrix
+        barcodes = str(rules.predemux_filter_seurat.output.barcodes),
+        matrix = str(rules.predemux_filter_seurat.output.matrix)
     output:
         out_dir/mode/"predemux/{capture}/features.tsv.gz"
     log:
@@ -174,9 +178,15 @@ rule predemux_sex_calls:
     fallbacks below keep it working for configs that omit the block.
     """
     input:
-        barcodes = rules.predemux_filter_seurat.output.barcodes,
-        matrix = rules.predemux_filter_seurat.output.matrix,
-        features = rules.copy_original_features.output,
+        # Paths (str), not the rules' output objects. Snakemake 7 makes an output object an
+        # explicit dependency and plans its producer even when --allowed-rules leaves that rule
+        # out, so a re-run of this rule alone on a finished tree planned the predemux filter, the
+        # restructure rules and Cell Ranger whenever their inputs looked newer (a fresh checkout).
+        # As paths, the same producers are found by their output patterns, and --allowed-rules
+        # predemux_sex_calls reads the kept files as they are.
+        barcodes = str(rules.predemux_filter_seurat.output.barcodes),
+        matrix = str(rules.predemux_filter_seurat.output.matrix),
+        features = str(rules.copy_original_features.output[0]),
     output:
         sex_calls = out_dir/mode/"predemux/{capture}/sex_calls.csv"
     log:
