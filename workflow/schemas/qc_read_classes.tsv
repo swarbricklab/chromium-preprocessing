@@ -11,13 +11,13 @@ promoted_multimapped	tag_equals	mm	1	mm == 1	9.0.1	A read STAR aligned to severa
 duplicate	flag_bits		1024	FLAG & 1024	9.0.1	Cell Ranger marked the read a duplicate: another read of the same barcode, UMI and gene was kept.
 unmapped	flag_bits		4	FLAG & 4	9.0.1	The read did not align.
 mapq_255	mapq_equals		255	MAPQ == 255	9.0.1	A mapped read with MAPQ 255: aligned to one place, or promoted.
-tso_trimmed	tag_above	ts	0	ts > 0	9.0.1	Cell Ranger trimmed template-switch oligo bases from the read's 5' end (in a 3' library the read reaches the 5' end of its cDNA).
-polya_trimmed	tag_above	pa	0	pa > 0	9.0.1	Cell Ranger trimmed poly-A bases from the read's 3' end.
+tso_trimmed	tag_above	ts	0	ts > 0	9.0.1	Cell Ranger trimmed template-switch oligo bases from the read's 5' end (in a 3' library the read reaches the 5' end of its cDNA). In a 5' library Cell Ranger 9.0.1 trims no such bases (the count was 0 in every 5' capture examined), so a 0 there reflects the chemistry, not the reads.
+polya_trimmed	tag_above	pa	0	pa > 0	9.0.1	Cell Ranger trimmed poly-A bases from the read's 3' end. In a 5' library Cell Ranger 9.0.1 trims no such bases (the count was 0 in every 5' capture examined), so a 0 there reflects the chemistry, not the reads.
 umi_corrected	tags_differ	UB	UR	UB != UR	9.0.1	The corrected UMI differs from the UMI as read (both tags present).
 no_ub	tag_absent	UB		UB absent	9.0.1	The read has no corrected UMI.
 no_gene	tag_absent	GX		GX absent	9.0.1	The read is assigned to no gene (unmapped reads included).
 multi_gene	tag_contains	GX	;	";" in GX	9.0.1	The read is assigned to more than one gene.
-antisense	tag_present	AN		AN present	9.0.1	The read lies antisense to a gene (Cell Ranger lists that gene in AN).
+antisense	tag_present	AN		AN present	9.0.1	The read lies antisense to a gene (Cell Ranger lists that gene in AN). The class holds more reads than Cell Ranger's metric Reads Mapped Antisense to Gene, which is not this count: 1.3 to 2.2 times as many in the captures of one cohort.
 region_exon	tag_equals	RE	E	RE == "E"	9.0.1	Cell Ranger's region of the read is exonic.
 region_intron	tag_equals	RE	N	RE == "N"	9.0.1	Cell Ranger's region of the read is intronic.
 region_intergenic	tag_equals	RE	I	RE == "I"	9.0.1	Cell Ranger's region of the read is intergenic: in no gene of the reference.
@@ -27,4 +27,4 @@ mitochondrial_intergenic	all_of		mitochondrial&region_intergenic	mitochondrial a
 intergenic_off_mitochondrial	all_of		region_intergenic&!mitochondrial	RE == "I" off the mitochondrial contig	9.0.1	An intergenic read on a nuclear contig.
 region_exon_off_mitochondrial	all_of		region_exon&!mitochondrial	RE == "E" off the mitochondrial contigs	9.0.1	An exonic read on a contig that is not one of params.qc.reference.mitochondrial-contigs: the exonic reads less those of the mitochondrial genes. The denominator of share_bam_reads_intronic_off_mitochondrial, with region_intron.
 mitochondrial_rrna	overlaps_intervals		mitochondrial_rrna	overlaps params.qc.reference.read-class-intervals.mitochondrial_rrna	9.0.1	A mapped read that overlaps an interval of the set mitochondrial_rrna, given in params.qc.reference.read-class-intervals (no default: the reference GTF may not hold MT-RNR1 and MT-RNR2).
-putative_optical_duplicate	putative_optical_duplicate		2500	another read of the fragment within 2500 read-name units on the tile	9.0.1	A putative optical duplicate, the module's own uncalibrated measure: a mapped read with a barcode and a UMI whose fragment (the same alignment start, end and strand, barcode and UMI) has another read on the same flow cell, lane and tile within 2,500 units of the read name's x and y, counted as every read of such a cluster but one. Needs params.qc.bam-pass.read-classes.putative-optical-duplicates.
+putative_optical_duplicate	putative_optical_duplicate		2500	another read of the fragment within 2500 read-name units on the tile	9.0.1	A putative optical duplicate, the module's own uncalibrated measure: a mapped read with a barcode and a UMI whose fragment (the same alignment start, end and strand, barcode and UMI) has another read on the same flow cell, lane and tile within 2,500 units of the read name's x and y, counted as every read of such a cluster but one. Needs params.qc.bam-pass.read-classes.putative-optical-duplicates. One distance serves every instrument, so compare captures sequenced on one instrument model: on a flow cell that is not patterned almost no read falls in the class.

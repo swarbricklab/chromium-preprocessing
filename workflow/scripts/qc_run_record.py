@@ -22,6 +22,10 @@ What the record says about the code that wrote it (the values of `UNITS.md`, "Ru
                      version line's version and its content_sha256. The cohort's record also names
                      the copy of the column dictionary written beside it (copy).
 All five, with consumer_commit, are keys the golden comparison skips.
+They describe the checkout when the record is written, as `parameters` describes the configuration
+then, not when each table was written: a record written again after the code or a setting changed
+names the new code and settings for tables that the earlier ones wrote. Only a table whose columns
+are no longer the dictionary's stops the record.
 
 Each table's entry gives its rows, domain and content digest, what a key of its domain with no row
 means (absent_row_means, from QC_TABLES), and in a capture's record the capture's status for the
