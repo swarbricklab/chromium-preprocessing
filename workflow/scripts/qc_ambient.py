@@ -21,7 +21,13 @@ CPU. This profile is not that set. It is defined here so that it does not depend
     ties broken by gene_id in C order; the rank is the position in that order, counted from 1. The
     commonest genes are the first N of that order (the module constant ambient_commonest_genes), or
     every gene with a UMI in the window when there are fewer. The gene table lists every Gene
-    Expression gene: one with no UMI in the window has 0 UMIs and no rank.
+    Expression gene: one with no UMI in the window has 0 UMIs and no rank. Beside each gene's share
+    of the profile it gives the gene's share of the UMIs pooled over Cell Ranger's cells
+    (cells_gene_shares), so the two can be read side by side.
+  - Two capture values read the window against UMI counts: the share of its UMIs from barcodes above
+    100 UMIs (EMPTYDROPS_LOWER_UMIS, the bound under which DropletUtils' emptyDrops takes barcodes
+    as ambient), and its barcodes at or above the UMI floor, which are the ones with a row in the
+    droplet table.
 
 Status of the profile (one word for the capture; the droplet table's ambient profile columns carry it too):
   assessed               the window holds at least one Gene Expression UMI
@@ -46,8 +52,10 @@ API (qc_droplets.py calls these; tests in .tests/unit/test_qc_ambient.py):
   build_profile(counts, gex_umis, barcodes, gene_ids, chemistry, rank_window_setting, n_commonest)
       -> AmbientProfile
   droplet_columns(profile, counts, gex_umis, rows) -> {column: values}
-  gene_table(capture_id, profile, features) -> DataFrame
-  capture_table(capture_id, profile, mitochondrial) -> DataFrame
+  gene_table(capture_id, profile, features, cell_gene_umis) -> DataFrame
+  capture_table(capture_id, profile, mitochondrial, gex_umis, umi_floor) -> DataFrame
+  cells_gene_shares(cell_gene_umis) -> array
+  share_from_barcodes_above(gex_umis, in_window, umis) -> float or None
 """
 
 import collections
@@ -89,6 +97,9 @@ WIDE_CHEMISTRIES = frozenset(  # HT_CHEMISTRIES, SC3P_V4_CHEMISTRIES, SC5P_V3_CH
     ]
 )
 PARTITIONS_LT, PARTITIONS_WIDE, PARTITIONS_DEFAULT = 9_000, 160_000, 90_000
+# DropletUtils emptyDrops' lower: it takes the barcodes with this many Gene Expression UMIs or fewer as
+# ambient. A capture row gives the share of a window's UMIs from barcodes above it.
+EMPTYDROPS_LOWER_UMIS = 100
 
 RankWindow = collections.namedtuple(
     "RankWindow",
@@ -277,13 +288,32 @@ def droplet_columns(profile, counts, gex_umis, rows):
     }
 
 
-def gene_table(capture_id, profile, features):
+def cells_gene_shares(cell_gene_umis):
+    """Each gene's share of the Gene Expression UMIs pooled over Cell Ranger's cells (cell_gene_umis:
+    UMIs per gene summed over the cells); NaN for every gene when the cells hold no UMI."""
+    cell_gene_umis = np.asarray(cell_gene_umis, dtype=np.int64)
+    return _share(cell_gene_umis, np.full(len(cell_gene_umis), int(cell_gene_umis.sum())))
+
+
+def share_from_barcodes_above(gex_umis, in_window, umis=EMPTYDROPS_LOWER_UMIS):
+    """The share of a window's Gene Expression UMIs held by its barcodes with more than `umis` UMIs, or
+    None when the window holds no UMI."""
+    gex_umis = np.asarray(gex_umis, dtype=np.int64)
+    in_window = np.asarray(in_window, dtype=bool)
+    total = int(gex_umis[in_window].sum())
+    if not total:
+        return None
+    return int(gex_umis[in_window & (gex_umis > umis)].sum()) / total
+
+
+def gene_table(capture_id, profile, features, cell_gene_umis):
     """One row per Gene Expression gene of the raw matrix when the profile is assessed, and no row
     otherwise: its name, its UMIs in the window, their share of the window's UMIs, its rank and
-    whether it is one of the commonest genes. A gene with no UMI in the window has 0 UMIs, a share
-    of 0, no rank, and is not a commonest gene: every gene is listed, so an absent row never stands
-    for a zero. features: the matrix's Gene Expression features (gene_id, gene_name)."""
-    if len(features) != len(profile.gene_umis):
+    whether it is one of the commonest genes, and its share of the UMIs pooled over Cell Ranger's
+    cells. A gene with no UMI in the window has 0 UMIs, a share of 0, no rank, and is not a commonest
+    gene: every gene is listed, so an absent row never stands for a zero. features: the matrix's Gene
+    Expression features (gene_id, gene_name); cell_gene_umis: UMIs per gene over the cells."""
+    if len(features) != len(profile.gene_umis) or len(cell_gene_umis) != len(profile.gene_umis):
         raise ValueError("the features and the profile's gene counts differ in length")
     n = len(profile.gene_umis) if profile.status == STATUS_ASSESSED else 0
     order = profile.gene_order
@@ -303,15 +333,19 @@ def gene_table(capture_id, profile, features):
             "share_ambient_rank_window_umi_on_gene": _share(umis, np.full(n, total)),
             "ambient_rank_window_rank_of_gene": rank,
             "is_ambient_rank_window_commonest_gene": commonest,
+            "share_cells_umi_on_gene": cells_gene_shares(cell_gene_umis)[:n],
         },
         index=pd.RangeIndex(n),
     )
 
 
-def capture_table(capture_id, profile, mitochondrial):
+def capture_table(capture_id, profile, mitochondrial, gex_umis, umi_floor):
     """The capture's row: the window's bounds and how they were chosen, its barcodes and UMIs, the
     ties at each bound, the UMIs at each bound, and the profile's mitochondrial share and commonest
-    genes. mitochondrial: True per Gene Expression feature of the mitochondrial gene set."""
+    genes; the share of the window's UMIs from barcodes above EMPTYDROPS_LOWER_UMIS UMIs, and its
+    barcodes at or above the UMI floor. mitochondrial: True per Gene Expression feature of the
+    mitochondrial gene set; gex_umis: UMIs per raw-matrix barcode."""
+    gex_umis = np.asarray(gex_umis, dtype=np.int64)
     window = profile.window
     in_window = window.in_window
     n_barcodes = int(in_window.sum())
@@ -344,6 +378,12 @@ def capture_table(capture_id, profile, mitochondrial):
         ),
         "share_ambient_rank_window_umi_commonest_genes": (
             profile.gene_umis[commonest].sum() / total if assessed else None
+        ),
+        "share_ambient_rank_window_umi_from_barcodes_above_100_umi": (
+            share_from_barcodes_above(gex_umis, in_window) if assessed else None
+        ),
+        "n_barcodes_in_ambient_rank_window_at_or_above_umi_floor": int(
+            np.count_nonzero(in_window & (gex_umis >= int(umi_floor)))
         ),
     }
     table = pd.DataFrame([row])

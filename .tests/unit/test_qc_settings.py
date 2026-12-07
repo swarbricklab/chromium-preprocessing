@@ -54,6 +54,11 @@ REFUSED = [
     {"index-hopping": {"min-frac": 0.5}},
     {"index-hopping": {"min-frac": 1.5}},
     {"index-hopping": {"min-frac": "0.8"}},
+    {"ambient": {"umi-window": [10]}},
+    {"ambient": {"umi-window": [10, 100, 1000]}},
+    {"ambient": {"umi-window": [0, 100]}},
+    {"ambient": {"umi-window": "10-100"}},
+    {"umi-window": [10, 100]},
 ]
 
 
@@ -105,7 +110,7 @@ TYPES = {
 }
 KEYWORDS = {
     "description", "type", "properties", "additionalProperties", "required", "enum", "minimum",
-    "maximum", "minLength", "minItems", "items", "pattern", "anyOf", "$schema",
+    "maximum", "minLength", "minItems", "maxItems", "items", "pattern", "anyOf", "$schema",
     "exclusiveMinimum",
 }
 
@@ -139,6 +144,8 @@ def errors(schema, value, path):
     if isinstance(value, list):
         if len(value) < schema.get("minItems", 0):
             found.append("{}: fewer than {} items".format(path, schema["minItems"]))
+        if len(value) > schema.get("maxItems", len(value)):
+            found.append("{}: more than {} items".format(path, schema["maxItems"]))
         for i, item in enumerate(value):
             found += errors(schema.get("items", {}), item, "{}[{}]".format(path, i))
     if isinstance(value, dict):
