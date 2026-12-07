@@ -163,7 +163,7 @@ set-resources:
     qc_index_hopping:
         threads: "1"
         mem: "6GB"  # measured 2.0 to 2.6 GB peak and 203 to 242 s of CPU per capture (18 to 247 million molecules, each joined with nine lane mates of 1.0 to 1.2 billion); CPU grows by about 0.2 s per million molecules of the mates
-        runtime: "8h"  # with libraries: all a dual-index capture is joined with every lane mate: one with 51 mates was 8 of 14 chunks in at 2 h; a lane may carry 55
+        runtime: "8h"  # with libraries: all a dual-index capture is joined with every lane mate, up to 55 in one cohort run. Its 59 jobs with 40 or more mates took a median of 0.37 CPU-hours. Seven of them, on two nodes, took 0.73 to 2.0 CPU-hours at a CPU efficiency of 0.96 or more, and three reached a 2-hour limit; one of those took 25 minutes of CPU on another node. The time followed the node, not the mates or the molecules, and why is open
         queue: "normalsr"
     qc_captures:
         threads: "1"
@@ -176,12 +176,12 @@ set-resources:
     qc_cell_calling:
         threads: "1"
         mem: "16GB"  # measured 12.7 GB peak and 10 to 15 min of CPU (two runs) on a raw matrix of 3.1 million barcodes with 38,813 second-step candidates
-        runtime: "40m"
+        runtime: "90m"  # over the 167 replays of one cohort run: a median of 8 minutes of wall time, seven over 20 minutes and the longest 38 minutes
         queue: "normalsr"
     qc_bam_pass:
         threads: "4"  # processes at once; keep equal to the rule's threads
-        mem: "24GB"  # 16 GB ran out on a BAM of 1.94 billion records and 30,261 cells (each of the 4 chunk processes peaked at 2.7 GB beside the parent's raw barcode list of 3.6 million and 5.3 million satellite edits); earlier: 9.3 GB summed proportional set size with 8 processes on 374 million records and 14,055 cells
-        runtime: "5h"  # with every accumulator and putative-optical-duplicates on, about 19.6 microseconds of CPU per record (2,450 s for chr1's 124.7 million): 1.94 billion records take about 2.7 h with 4 processes. Earlier, every accumulator on: 78 min of wall time and 298 min of CPU with 4 processes on 1.94 billion records, bound by the unplaced chunk of 850 million records (before the satellite edits); 85 min of CPU on 374 million with them, 64 min without on a faster node
+        mem: "24GB"  # 16 GB ran out on a BAM of 1.94 billion records and 30,261 cells, with putative-optical-duplicates on. That class keeps every read of one alignment start until the start changes, so the need follows the deepest start: 16.6 million reads at one start inside MALAT1 grew a chunk by 12.5 GB over 40 kb, against 0.3 GB with the class off (the default). A chunk's logged peak is ru_maxrss of a forked process, which starts at the parent's memory, so it overstates the chunk. Estimated from the logs of one cohort run with the class on: 6 of 167 passes needed over 16 GB and 3 over 19.2 GB, the largest about 21.6 GiB (not re-run). Cheaper, measured and not set: 19,200 MB, which normalsr charges as 4 CPUs where 24 GB costs 22 per cent more, with one retry at 32 GB set in the rule (mem_mb by attempt, and no mem key here). Earlier: 9.3 GB summed proportional set size with 8 processes on 374 million records and 14,055 cells
+        runtime: "5h"  # with every accumulator and putative-optical-duplicates on, about 19.6 microseconds of CPU per record (2,450 s for chr1's 124.7 million): 1.94 billion records take about 2.7 h with 4 processes. On one contig of another capture: 19.1 with that class on and 12.8 with it off. Earlier, every accumulator on: 78 min of wall time and 298 min of CPU with 4 processes on 1.94 billion records, bound by the unplaced chunk of 850 million records (before the satellite edits); 85 min of CPU on 374 million with them, 64 min without on a faster node
         queue: "normalsr"
     qc_fastq_set:
         threads: "1"
