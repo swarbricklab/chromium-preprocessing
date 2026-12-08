@@ -120,3 +120,9 @@ set-resources:
         threads: "1"
         mem: "500MB"
         runtime: "10m"
+    # Index-hopping removal: holds the molecules of a capture and all its lane mates at once.
+    # A first guess; tune after the first full run (the log has peak memory under PBS).
+    swapped_drops:
+        threads: "1"
+        mem: "96GB"
+        runtime: "4h"

@@ -47,13 +47,47 @@ def check_unique_captures():
             capture_subset=captures.loc[captures['pool'] == pool]
             return capture_subset['capture'].is_unique
 
+# If swapped-drops is enabled, captures.csv must say each capture's index type and which
+# lanes the captures to be cleaned were sequenced on
+def check_swapped_drops_columns():
+    if not config['params']['extras'].get('swapped-drops', False):
+        return True
+    if 'index_type' not in captures.columns:
+        print("params.extras.swapped-drops needs an 'index_type' column in captures.csv "
+              "(single or dual; blank means unknown)")
+        return False
+    allowed = {'single', 'dual', 'unknown'}
+    index_types = captures['index_type'].fillna('').astype(str).str.strip().str.lower()
+    bad = sorted(set(index_types[index_types != '']) - allowed)
+    if bad:
+        print(f"Unrecognised index_type values in captures.csv: {bad} (use single or dual)")
+        return False
+    listed = config['params'].get('swapped-drops', {}).get('index-types', ['single'])
+    cleaned = [c for c, t in zip(captures.index, index_types) if (t or 'unknown') in listed]
+    if 'lanes' not in captures.columns:
+        print("params.extras.swapped-drops needs a 'lanes' column in captures.csv "
+              "(the capture's sequencing lanes, ';'-separated, e.g. HVKNCDSX3:1;HVKNCDSX3:2)")
+        return False
+    no_lanes = [c for c in cleaned
+                if pd.isna(captures.loc[c, 'lanes']) or not str(captures.loc[c, 'lanes']).strip()]
+    if no_lanes:
+        print(f"Captures to be cleaned by swapped-drops have no lanes in captures.csv: {no_lanes}")
+        return False
+    unknown = [c for c, t in zip(captures.index, index_types) if t in ('', 'unknown')]
+    if unknown:
+        print(f"Note: captures with no index_type (treated as 'unknown'): {unknown}")
+    print(f"swapped-drops will clean {len(cleaned)} of {len(captures)} captures "
+          f"(index types {listed})")
+    return True
+
 def preflight_check():
     preflight_checks = [
         check_assays,
         check_refs,
         check_captures,
         check_pool_column,
-        check_unique_captures
+        check_unique_captures,
+        check_swapped_drops_columns
     ]
     for check in preflight_checks:
         if not check():

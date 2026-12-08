@@ -41,6 +41,9 @@ params:
     annotate: false
     # Extra cell filtering of cellranger outputs prior to SNP demux
     predemux: true
+    # Remove index-hopped molecules (DropletUtils swappedDrops) from single-index captures;
+    # needs 'index_type' and 'lanes' columns in captures.csv (see README, 'Index hopping')
+    swapped-drops: false
   # Options for 'cellranger count'
   # Values listed below are defaults
   # Uncomment/edit to change cellranger behaviour
@@ -61,6 +64,14 @@ params:
   aggr:
     normalize: "none"
     no-secondary: false
+  # Options for 'swapped-drops' (used only when extras.swapped-drops is true)
+  # Omit the whole block to use the defaults shown below.
+  # swapped-drops:
+  #   index-types: ["single"]   # which captures are cleaned, by captures.csv index_type
+  #                             # (single, dual, unknown = blank)
+  #   min-frac: 0.8             # swappedDrops' min.frac (above 0.5, at most 1)
+  #   chimeric-drops: false     # also remove PCR chimeras within each library first
+  #   chimeric-min-frac: 0.8    # chimericDrops' min.frac
   # Options for 'predemux' cell filtering
   predemux:
     # Setting a filter below to -1 will disable (skip) it
