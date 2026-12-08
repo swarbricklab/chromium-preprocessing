@@ -100,6 +100,20 @@ if config['params']['extras']['predemux']:
     targets.extend(predemux_targets())
     validate(config, "workflow/schemas/predemux.json")
 
+# Optionally remove index-hopped (and chimeric) molecules with DropletUtils
+if config['params']['extras'].get('swapped-drops', False):
+    if config['params']['extras'].get('hto') or config['params']['extras'].get('ocm'):
+        # The rule reads the capture-level molecule file and raw matrix of a count or an
+        # ordinary multi run, which an HTO or OCM run does not write.
+        raise RuntimeError(
+            "params.extras.swapped-drops is not supported with params.extras.hto or "
+            "params.extras.ocm: set swapped-drops to false for an HTO or OCM run."
+        )
+    print("Running swapped-drops (index hopping removal)")
+    include: 'workflow/rules/swapped_drops.smk'
+    validate(config, "workflow/schemas/swapped_drops.json")
+    targets.extend(swapped_drops_targets())
+
 # Optionally use 'cellranger annotate' to assign cell type labels
 if config['params']['extras']['annotate']:
     print("Running cellranger annotate")

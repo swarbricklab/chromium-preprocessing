@@ -10,9 +10,17 @@
         "type": "string",
         "description": "Pool identifier"
       },
-      "sample": { 
+      "sample": {
         "type": "string",
         "description": "Sample identifier"
+      },
+      "index_type": {
+        "type": "string",
+        "description": "Index type of the capture's Gene Expression library: single or dual (blank means unknown). Read by the swapped-drops step."
+      },
+      "lanes": {
+        "type": "string",
+        "description": "Sequencing lanes of the capture's Gene Expression library, ';'-separated (e.g. HVKNCDSX3:1;HVKNCDSX3:2). Captures sharing a lane are lane mates for the swapped-drops step."
       }
     },
     "required": ["capture"]

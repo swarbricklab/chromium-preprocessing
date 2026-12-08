@@ -1,0 +1,13 @@
+# Environment for rule swapped_drops (DropletUtils' swappedDrops and chimericDrops)
+name: swapped_drops
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - r-base >=4.2
+  - bioconda::bioconductor-dropletutils >=1.20
+  - r-matrix
+  - r-hdf5r
+  # read10xMolInfo(extract.library.info = TRUE) parses the library JSON with jsonlite,
+  # which the DropletUtils package does not pull in
+  - r-jsonlite

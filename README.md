@@ -68,6 +68,7 @@ The workflow uses three provisioning mechanisms, selected per rule. Runs enable 
 | samtools | BAM merge in `cellranger_aggr` | container (`quay.io/biocontainers/samtools`) | `0.1.19` |
 | csvkit | summary table assembly (`cr_summarise`) | conda (`workflow/envs/csvkit.yaml`) | `1.5.0` |
 | R + Seurat / DropletUtils | predemux cell filtering & per-barcode sex typing | conda (`predemux.yaml`, `predemux_sex.yaml`) | R ≥ 4.2, Seurat 5.2 |
+| R + DropletUtils | index-hopping (and chimera) removal, `swapped_drops` | conda (`swapped_drops.yaml`) | DropletUtils ≥ 1.20 |
 | Python + pandas / matplotlib / jinja2 | HTML reports, aggr CSV glue | conda (`html_reports.yaml`, `generate_aggr_csv.yaml`) | — |
 
 Notes:
@@ -402,9 +403,88 @@ rebuild, and the other predemux rules are untouched.
 > XIST + the chrY panel, which is conda-native and emits the full continuous schema
 > above; speckle is kept as the design reference, not a dependency.
 
+## Index hopping
+
+On a single-index library, a read whose index hopped from another library on the same lane
+is assigned to the wrong capture. Its molecule then appears in a capture it never came from.
+With dual indexes the hopped read carries an index pair that matches no library and is
+discarded, so dual-index captures need no cleaning.
+
+When `params.extras.swapped-drops` is on, rule `swapped_drops` writes a cleaned copy of
+each selected capture's raw matrix, using DropletUtils' rules ([Griffiths et al.,
+2018](https://doi.org/10.1038/s41467-018-05083-x)):
+
+- **swappedDrops (always).** A molecule (barcode, UMI, gene) held by more than one library
+  on a lane is kept only in the library that gives it the most reads, and only if those
+  reads are at least `min-frac` of its reads over all of them. It is removed everywhere
+  else.
+- **chimericDrops (optional, `chimeric-drops: true`).** Within one library, molecules sharing
+  a barcode and UMI but assigned to different genes are PCR chimeras. The one with the most
+  reads is kept if it has at least `chimeric-min-frac` of their reads; otherwise all are
+  removed. This step runs first, in every library the job reads.
+
+### Which captures, and their lane mates
+
+Two optional columns of `captures.csv` drive the step:
+
+| Column | Values | Used for |
+|---|---|---|
+| `index_type` | `single`, `dual`, or blank (unknown) | Which captures are cleaned: those whose type is in `params.swapped-drops.index-types` (default `["single"]`). |
+| `lanes` | `;`-separated lane IDs, e.g. `HVKNCDSX3:1;HVKNCDSX3:2` | Lane mates: the other captures of the run sharing at least one lane, whatever their index type (a dual-index library can still give reads to a single-index one). |
+
+Any consistent lane ID works, but flow cell plus lane is the natural one. A preflight check
+stops the run if either column is missing, if `index_type` has another value, or if a
+capture to be cleaned has no lanes.
+
+Each capture is cleaned in its own job against only its own lane mates. A molecule can only
+have hopped between libraries that shared a lane, so mates of mates do not change the
+result, and memory stays bounded by one capture's lane group. The job reads every mate's
+molecule file, so it needs memory for the molecules of the whole group.
+
+### Outputs
+
+Under `<results>/swapped_drops/<capture>/`:
+
+| File | Contents |
+|---|---|
+| `raw_feature_bc_matrix.h5` | Cell Ranger's raw matrix minus the removed molecules, in Cell Ranger's HDF5 layout: the same Gene Expression features and every barcode, so it can be read in place of the original. |
+| `removed_by_barcode.tsv.gz` | One row per barcode that lost at least one molecule: `n_umi_raw`, `n_umi_removed_chimeric`, `n_umi_removed_swapped`, `n_umi_cleaned`. |
+| `summary.tsv` | One row: the mates, settings, molecules read and removed, UMIs before and after, `molecule_file_matches_raw`, and the DropletUtils version. |
+
+The removed molecules are subtracted from Cell Ranger's raw matrix, so every molecule kept
+is counted exactly as Cell Ranger counted it. Removing a molecule the raw matrix does not
+count stops the job with an error. `molecule_file_matches_raw` records whether the capture's
+Gene Expression molecules in the molecule file total the raw matrix's UMIs.
+
+### Limits
+
+- **Only libraries in this run are seen.** A library on the same lane that is not in
+  `captures.csv` cannot be joined, so its hopped molecules stay.
+- **Only Gene Expression is cleaned.** In multi mode the step reads the capture-wide
+  `raw_molecule_info.h5` and writes only Gene Expression features.
+- **The BAM is not cleaned.** Pileups still read hopped reads. Once cell calling uses the
+  cleaned matrix, barcodes that were mostly hopped drop out; the 0.4–1.2% of hopped
+  molecules in real cells remain in the BAM.
+- **Nothing downstream reads the cleaned matrix yet.** Cell Ranger's cell calls, and
+  predemux, still use the uncleaned counts.
+- **Not supported with HTO or OCM runs.**
+
 ## Tests
 
 This module includes test data and a test script that verifies that the module can process this test data into the expected results.
+
+### Unit test of the swapped-drops script
+
+`.tests/unit/test_swapped_drops.R` checks `workflow/scripts/swapped_drops.R` against
+DropletUtils' own `swappedDrops()` and `chimericDrops()` on simulated molecule files. It
+covers `min-frac`, a capture with no lane mates, library filtering, both steps together, the
+error on a raw matrix that does not count a removed molecule, and the written files. It needs
+R with the rule's env ([`swapped_drops.yaml`](workflow/envs/swapped_drops.yaml)); GitHub CI
+has no R, so CI does not run it:
+
+```bash
+Rscript .tests/unit/test_swapped_drops.R
+```
 
 ### Test data
 

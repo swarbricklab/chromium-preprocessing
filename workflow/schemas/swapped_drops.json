@@ -1,0 +1,46 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Configuration schema for the swapped-drops step (DropletUtils swappedDrops and chimericDrops).",
+  "type": "object",
+  "properties": {
+    "params": {
+      "type": "object",
+      "properties": {
+        "swapped-drops": {
+          "type": "object",
+          "description": "Options for removing index-hopped (and optionally chimeric) molecules. Omit the block to use the defaults.",
+          "properties": {
+            "index-types": {
+              "type": "array",
+              "description": "Which captures are cleaned, by the index_type column of captures.csv. 'unknown' means a blank index_type.",
+              "items": { "type": "string", "enum": ["single", "dual", "unknown"] },
+              "minItems": 1,
+              "uniqueItems": true,
+              "default": ["single"]
+            },
+            "min-frac": {
+              "type": "number",
+              "description": "swappedDrops' min.frac: a molecule is kept only in the library that gives it the most reads, and only if those reads are at least this fraction of its reads over all libraries.",
+              "exclusiveMinimum": 0.5,
+              "maximum": 1,
+              "default": 0.8
+            },
+            "chimeric-drops": {
+              "type": "boolean",
+              "description": "Also remove PCR-chimeric molecules within each library (chimericDrops), before swappedDrops.",
+              "default": false
+            },
+            "chimeric-min-frac": {
+              "type": "number",
+              "description": "chimericDrops' min.frac: of the molecules sharing a barcode and UMI, the one with the most reads is kept if it has at least this fraction of their reads.",
+              "exclusiveMinimum": 0.5,
+              "maximum": 1,
+              "default": 0.8
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}
