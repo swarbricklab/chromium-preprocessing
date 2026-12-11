@@ -18,7 +18,7 @@ log_dir=Path(config['outs']['logs'])
 # (e.g. ocm) can then be added without breaking configs written before they
 # existed. Keep this list in sync with the flags consumed across the rules.
 _extras = config.setdefault('params', {}).setdefault('extras', {})
-for _flag in ('hto', 'ocm', 'aggr', 'predemux', 'annotate'):
+for _flag in ('hto', 'ocm', 'aggr', 'predemux', 'annotate', 'droplet-tools'):
     _extras.setdefault(_flag, False)
 
 include: 'workflow/rules/preflight.smk'
@@ -113,6 +113,20 @@ if config['params']['extras'].get('swapped-drops', False):
     include: 'workflow/rules/swapped_drops.smk'
     validate(config, "workflow/schemas/swapped_drops.json")
     targets.extend(swapped_drops_targets())
+
+# Optionally run DropletUtils' tools on each raw matrix (barcodeRanks, ambientProfileEmpty, emptyDrops)
+if config['params']['extras']['droplet-tools']:
+    if config['params']['extras'].get('hto') or config['params']['extras'].get('ocm'):
+        # The rules read the capture-level raw matrix of a count or an ordinary multi run,
+        # which an HTO or OCM run does not write.
+        raise RuntimeError(
+            "params.extras.droplet-tools is not supported with params.extras.hto or "
+            "params.extras.ocm: set droplet-tools to false for an HTO or OCM run."
+        )
+    print("Running droplet-tools (DropletUtils on the raw matrix)")
+    include: 'workflow/rules/droplet_tools.smk'
+    validate(config, "workflow/schemas/droplet_tools.json")
+    targets.extend(droplet_tools_targets())
 
 # Optionally use 'cellranger annotate' to assign cell type labels
 if config['params']['extras']['annotate']:
