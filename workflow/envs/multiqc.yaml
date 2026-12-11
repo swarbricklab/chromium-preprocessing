@@ -1,0 +1,7 @@
+# Environment for rule multiqc
+name: multiqc
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - bioconda::multiqc =1.35

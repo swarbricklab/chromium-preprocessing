@@ -41,6 +41,7 @@ params:
     hto: false
     predemux: true
     droplet-tools: true
+    drop-test: true
   gene-expression:
     create-bam: true
     no-secondary: false

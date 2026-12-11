@@ -16,3 +16,7 @@
 # themselves tracked.
 __pycache__/
 *.py[cod]
+
+# The MultiQC page of the test run and its data folder hold absolute paths and the time of the
+# run, so they stay out of the test golden. run_test.sh leaves them out of its comparison.
+/.tests/integration/results/cellranger/*/reports/multiqc/
