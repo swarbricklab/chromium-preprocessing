@@ -93,6 +93,10 @@
             "annotate": {
               "type": "boolean",
               "description": "If true, annotation is performed."
+            },
+            "droplet-tools": {
+              "type": "boolean",
+              "description": "If true, DropletUtils' barcodeRanks and ambientProfileEmpty (and emptyDrops when droplet-tools.empty-drops is true) run on each raw matrix."
             }
           },
           "predemux": {

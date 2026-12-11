@@ -75,6 +75,7 @@ The following sub-blocks can be specified:
 - [annotate](#annotate)
 - [hto](#hto)
 - [ocm](#ocm)
+- [droplet-tools](#droplet-tools)
 
 A summary of each sub-block is given below.
 See the comments in the templates for details of each item.
@@ -86,6 +87,7 @@ The `extras` sub-block defines which of the following optional `cellranger` feat
 - [annotate](#annotate): use 10X Cloud for automated cell-type annotations
 - [hto](#hto): use hashtag oligos for HTO demux
 - [ocm](#ocm):  on-chip multiplexing (OCM)
+- [droplet-tools](#droplet-tools): DropletUtils' rank curve, ambient profile and empty-droplet test on each raw matrix
 
 The detailed specifications for each "extra" option are made in separate blocks for each option.
 See the links above for details.
@@ -174,6 +176,14 @@ Set `params.extras.ocm: true` to enable **OCM (On-Chip Multiplexing) demultiplex
 `cellranger multi` config to split each capture into per-sample outputs. Requires
 `ocm_barcode_ids` and `sample` columns in the [captures](#captures-capturescsv) samplesheet.
 Mutually exclusive with `hto`.
+
+##### droplet-tools
+
+Set `params.extras.droplet-tools: true` to run DropletUtils' `barcodeRanks` and
+`ambientProfileEmpty` on each capture's raw matrix. The optional `params.droplet-tools` block sets
+the floor `lower` (default 100), turns on `emptyDrops` with `empty-drops: true` (default false)
+and sets its `seed` (default 100). See [Droplet tools](../README.md#droplet-tools) for the outputs
+and for how to choose the floor. Not supported with `hto` or `ocm`.
 
 ## Samplesheets
 

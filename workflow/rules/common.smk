@@ -25,6 +25,15 @@ shell.prefix(
 # and "<version>". The first loads the default Cell Ranger module, whatever version the config asks for.
 CELLRANGER_MODULE = "cellranger/" + str(config["modules"]["cellranger"])
 
+# Defaults of the optional droplet-tools block (params.droplet-tools), so a config that leaves out
+# the block or one of its keys keeps working. workflow/schemas/droplet_tools.json describes each key.
+config["params"]["droplet-tools"] = {
+    "lower": 100,
+    "empty-drops": False,
+    "seed": 100,
+    **(config["params"].get("droplet-tools") or {}),
+}
+
 # Determine which assays are present in libraries.csv
 def find_assays(libraries):
     assays=libraries['feature_types'].unique()

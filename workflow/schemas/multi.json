@@ -96,6 +96,10 @@
             "predemux": {
               "type": "boolean",
               "description": "If true, predemux cell filtering is enabled."
+            },
+            "droplet-tools": {
+              "type": "boolean",
+              "description": "If true, DropletUtils' barcodeRanks and ambientProfileEmpty (and emptyDrops when droplet-tools.empty-drops is true) run on each raw matrix."
             }
           },
           "required": []

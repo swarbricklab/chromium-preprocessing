@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "Configuration schema for the droplet-tools step (DropletUtils barcodeRanks, ambientProfileEmpty and emptyDrops on each raw matrix).",
+  "type": "object",
+  "properties": {
+    "params": {
+      "type": "object",
+      "properties": {
+        "droplet-tools": {
+          "type": "object",
+          "description": "Options for the droplet-tools step. Omit the block to use the defaults.",
+          "properties": {
+            "lower": {
+              "type": "integer",
+              "description": "The tools' `lower`: barcodeRanks fits the barcodes above it, and ambientProfileEmpty and emptyDrops take the barcodes at or below it as empty.",
+              "minimum": 0,
+              "default": 100
+            },
+            "empty-drops": {
+              "type": "boolean",
+              "description": "Also run emptyDrops. It reads the profile from the barcodes at or below `lower`, so it misreads a capture whose empty droplets hold more UMIs than that.",
+              "default": false
+            },
+            "seed": {
+              "type": "integer",
+              "description": "The random seed set before emptyDrops, whose P values come from Monte Carlo simulations.",
+              "default": 100
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  }
+}
