@@ -70,6 +70,8 @@ The workflow uses three provisioning mechanisms, selected per rule. Runs enable 
 | R + Seurat / DropletUtils | predemux cell filtering & per-barcode sex typing | conda (`predemux.yaml`, `predemux_sex.yaml`) | R ≥ 4.2, Seurat 5.2 |
 | R + DropletUtils | index-hopping (and chimera) removal, `swapped_drops` | conda (`swapped_drops.yaml`) | DropletUtils ≥ 1.20 |
 | R + DropletUtils | rank curve, ambient profile and empty-droplet test, `barcode_ranks`, `ambient_profile`, `empty_drops` | conda (`swapped_drops.yaml`, the same env) | DropletUtils ≥ 1.20 |
+| drop-test | diagnostics of every barcode and capture, the `drop_test_*` rules | conda (`drop_test.yaml`), with drop-test by pip from its repository | the commit in `drop_test.yaml` |
+| MultiQC | one QC page over all captures, `multiqc` | conda (`multiqc.yaml`) | `1.35` |
 | Python + pandas / matplotlib / jinja2 | HTML reports, aggr CSV glue | conda (`html_reports.yaml`, `generate_aggr_csv.yaml`) | — |
 
 Notes:
@@ -508,6 +510,56 @@ with a floor of 100 called 78,380 barcodes as cells against Cell Ranger's 22,603
 
 HTO and OCM runs are not supported: their raw matrices are written per sample.
 
+## Diagnostics with drop-test
+
+When `params.extras.drop-test` is on, [drop-test](https://github.com/swarbricklab/drop-test)
+writes diagnostics of every barcode and of each capture, and [MultiQC](https://seqera.io/multiqc/)
+builds one page over all captures. drop-test measures and flags. No other rule reads its tables,
+and no flag removes a barcode.
+
+Each capture gets seven jobs, one per drop-test command:
+
+| Rule | Command | Reads |
+|---|---|---|
+| `drop_test_counts` | `counts` | The raw matrix, Cell Ranger's cell list, the metrics summary and the web summary |
+| `drop_test_molecules` | `molecules` | The molecule file: `molecule_info.h5`, or `raw_molecule_info.h5` of a multi run |
+| `drop_test_alignments` | `alignments` | The BAMs (both BAMs of a multi run), the cell list and the raw matrix. Without a BAM (`create-bam: false`), its tables say so |
+| `drop_test_fastq` | `fastq` | The folders of the Gene Expression FASTQ files that `libraries.csv` lists. A folder that is missing does not stop the run: its tables say so |
+| `drop_test_import` | `import` | The pairs of the published tools this run made for the capture: those of [Droplet tools](#droplet-tools), and that of `swapped_drops` for each capture it cleans |
+| `drop_test_flags` | `flags` | The tables above |
+| `drop_test_report` | `report` | The tables above |
+
+They write under `<results>/drop_test/<capture>/`, and drop-test's column dictionary
+(`columns.tsv` in its package) defines each column. `report` writes the capture's MultiQC custom
+content under `multiqc/` there. The alignments job reads contigs in parallel on its 8 threads,
+and the workflow profile requests 8 CPUs for it, so change the two together.
+
+Rule `multiqc` then reads every capture's `multiqc/` folder and writes
+`<reports>/multiqc/multiqc_report.html` with its data folder `multiqc_data/`. It leaves out
+drop-test's correlation heat maps, which are one section per capture. In count mode it also reads
+Cell Ranger's web summaries with MultiQC's Cell Ranger module, which does not read those of
+`cellranger multi`, so the page of a multi run holds drop-test's sections only. MultiQC skips an
+HTML file whose name does not end in `summary.html`, so rule `multiqc_web_summary` links each web
+summary as `<capture>_web_summary.html` for the run.
+
+[`drop_test.yaml`](workflow/envs/drop_test.yaml) fixes the versions of Python and of drop-test's
+dependencies, and pip installs drop-test from its GitHub repository at the commit the file names,
+so creating that env needs access to the repository. HTO and OCM runs are not supported: their
+files are written per sample.
+
+To add these outputs to finished captures without re-running Cell Ranger, request them with
+`--allowed-rules` and `--rerun-triggers mtime`. The first keeps every other rule out of the plan,
+and the second keeps a newer script or env file from re-planning a finished rule. The rules mark
+the kept Cell Ranger files `ancient()`, so a kept file that was touched or copied does not
+re-plan them either:
+
+```bash
+snakemake <reports>/multiqc/multiqc_report.html --rerun-triggers mtime \
+    --allowed-rules barcode_ranks ambient_profile empty_drops swapped_drops drop_test_counts \
+    drop_test_molecules drop_test_alignments drop_test_fastq drop_test_import drop_test_flags \
+    drop_test_report multiqc_web_summary multiqc ...
+```
+
 ## Tests
 
 This module includes test data and a test script that verifies that the module can process this test data into the expected results.
@@ -579,6 +631,12 @@ every file **except** those (which are checked for presence only), comparing `.g
 decompressed content. This was calibrated empirically by running the test twice and diffing:
 the count matrices, per-cell/summary CSVs, `.h5` matrices and VDJ references were all
 byte-identical across runs (see issue #137).
+
+drop-test's records (`<command>.json` under `drop_test/`) are checked for presence only too:
+they hold the versions of the tools and the size of each input, and the web summary's size
+follows the folder the test ran in. drop-test's tables are compared. The MultiQC page and its
+data folder hold absolute paths and the time of the run, so `.dvcignore` keeps them out of the
+golden and the comparison skips them.
 
 Two sources of nondeterminism were *removed* rather than ignored, so the comparison covers
 them too:

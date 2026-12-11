@@ -1,0 +1,18 @@
+# Environment for the drop-test rules. Python and drop-test's dependencies are fixed at the versions
+# drop-test was developed with. All come from conda but PyYAML 6.0.4, which conda-forge does not
+# have, so pip installs it and drop-test, from its repository at a fixed commit.
+name: drop_test
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - conda-forge::python =3.13.12=*_cp313
+  - conda-forge::h5py =3.16.0
+  - conda-forge::numpy =2.5.5
+  - conda-forge::pandas =3.1.2
+  - bioconda::pysam =0.24.1
+  - conda-forge::scipy =1.18.1
+  - conda-forge::pip
+  - pip:
+      - PyYAML==6.0.4
+      - git+ssh://git@github.com/swarbricklab/drop-test.git@f28815792a3178297d752fa81928d53e6fefbc23
