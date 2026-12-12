@@ -64,6 +64,22 @@ jobs:
             --configfile config/tests/multi/config.yaml \
             --default-resources "jobmode='local'"
 
+      - name: Check the drop-test fixture comparison
+        run: python .tests/unit/test_compare_to_golden.py
+
+      - name: Reject a report that would include a disabled diagnostic
+        run: |
+          export WORKFLOW_ROOT="$PWD"
+          old=.tests/integration/results/cellranger/count_test/drop_test/PBMC_001/experimental
+          mkdir -p "$old"
+          touch "$old/barcodes_satellites.tsv.gz"
+          sed '/drop-test-config:/d' config/tests/count/config.yaml > defaults.yaml
+          if snakemake -n --workflow-profile profiles/workflow --configfile defaults.yaml \
+              --default-resources "jobmode='local'" > stale.log 2>&1; then
+            exit 1
+          fi
+          grep -F "would be reused with satellites off" stale.log
+
       - name: snakemake lint (informational)
         continue-on-error: true
         run: |

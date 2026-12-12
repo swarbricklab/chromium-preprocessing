@@ -7,13 +7,14 @@
       "type": "object",
       "properties": {
         "droplet-tools": {
+          "default": {},
           "type": "object",
           "description": "Options for the droplet-tools step. Omit the block to use the defaults.",
           "properties": {
             "lower": {
               "type": "integer",
               "description": "The tools' `lower`: barcodeRanks fits the barcodes above it, and ambientProfileEmpty and emptyDrops take the barcodes at or below it as empty.",
-              "minimum": 0,
+              "minimum": 1,
               "default": 100
             },
             "empty-drops": {

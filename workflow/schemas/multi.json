@@ -15,6 +15,11 @@
           "type": "string",
           "description": "Path to the libraries CSV file."
         },
+        "drop-test-config": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to the optional drop-test YAML settings."
+        },
         "fastqs": {
           "type": "string",
           "description": "Optional path to the directory containing FASTQ files."
@@ -96,6 +101,10 @@
             "predemux": {
               "type": "boolean",
               "description": "If true, predemux cell filtering is enabled."
+            },
+            "swapped-drops": {
+              "type": "boolean",
+              "description": "If true, remove index-hopped molecules in a copy of each selected capture's raw matrix."
             },
             "droplet-tools": {
               "type": "boolean",

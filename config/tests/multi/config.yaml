@@ -5,6 +5,7 @@
 # -- Dependencies -- #
 # Files and directories required for the workflow, including raw data, config data and reference data
 deps:
+  drop-test-config: "config/templates/drop-test.yaml"
   captures: "config/tests/multi/captures.csv"
   libraries: "config/tests/multi/libraries.csv"
   fastqs: ".tests/integration/data/tiny_pbmc2"
@@ -40,6 +41,7 @@ params:
     annotate: true
     hto: false
     predemux: true
+    swapped-drops: true
     droplet-tools: true
     drop-test: true
   gene-expression:
@@ -55,3 +57,9 @@ params:
     min-umi-count: 500 # Integer value
     max-mito: -1 # Percentage, whole or fractional (0 - 100 inclusive)
     mito-pattern: "^MT-" # String value (for mice: "^mt-")
+  # The test captures are partitions of one library. They share both lanes.
+  swapped-drops:
+    index-types: ["unknown"]
+    chimeric-drops: true
+  droplet-tools:
+    empty-drops: true
