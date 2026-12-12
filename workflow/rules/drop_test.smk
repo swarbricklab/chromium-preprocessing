@@ -65,10 +65,11 @@ def drop_test_tool_pairs(wildcards):
 
 def drop_test_tool_options(wildcards, input):
     """import's options, one per tool pair: --barcode-ranks TABLE SUMMARY and so on."""
-    return " ".join(
-        "--{} {} {}".format(name.replace("_", "-"), *getattr(input, name))
-        for name in drop_test_tool_pairs(wildcards)
-    )
+    options = []
+    for name in drop_test_tool_pairs(wildcards):
+        options.append("--" + name.replace("_", "-"))
+        options.extend(getattr(input, name))
+    return options
 
 
 rule drop_test_counts:
@@ -94,9 +95,9 @@ rule drop_test_counts:
     params:
         out=DROP_TEST_DIR,
     shell:
-        "drop-test counts --raw-matrix {input.raw_matrix} --cells {input.cells} "
-        "--metrics {input.metrics} --web-summary {input.web_summary} "
-        "--capture-id {wildcards.capture} --out {params.out} > {log} 2>&1"
+        "drop-test counts --raw-matrix {input.raw_matrix:q} --cells {input.cells:q} "
+        "--metrics {input.metrics:q} --web-summary {input.web_summary:q} "
+        "--capture-id {wildcards.capture:q} --out {params.out:q} > {log:q} 2>&1"
 
 
 rule drop_test_molecules:
@@ -118,8 +119,8 @@ rule drop_test_molecules:
     params:
         out=DROP_TEST_DIR,
     shell:
-        "drop-test molecules --molecule-info {input.molecule_info} --cells {input.cells} "
-        "--capture-id {wildcards.capture} --out {params.out} > {log} 2>&1"
+        "drop-test molecules --molecule-info {input.molecule_info:q} --cells {input.cells:q} "
+        "--capture-id {wildcards.capture:q} --out {params.out:q} > {log:q} 2>&1"
 
 
 rule drop_test_alignments:
@@ -145,14 +146,12 @@ rule drop_test_alignments:
         "../envs/drop_test.yaml"
     threads: 8
     params:
-        bams=lambda wildcards, input: " ".join(
-            "--bam {}".format(bam) for bam in input.bams
-        ),
+        bams=lambda wildcards, input: ["--bam=" + bam for bam in input.bams],
         out=DROP_TEST_DIR,
     shell:
-        "drop-test alignments {params.bams} --cells {input.cells} "
-        "--raw-matrix {input.raw_matrix} --threads {threads} "
-        "--capture-id {wildcards.capture} --out {params.out} > {log} 2>&1"
+        "drop-test alignments {params.bams:q} --cells {input.cells:q} "
+        "--raw-matrix {input.raw_matrix:q} --threads {threads} "
+        "--capture-id {wildcards.capture:q} --out {params.out:q} > {log:q} 2>&1"
 
 
 rule drop_test_fastq:
@@ -172,8 +171,8 @@ rule drop_test_fastq:
         fastq_dirs=drop_test_fastq_dirs,
         out=DROP_TEST_DIR,
     shell:
-        "drop-test fastq {params.fastq_dirs} --capture-id {wildcards.capture} "
-        "--out {params.out} > {log} 2>&1"
+        "drop-test fastq {params.fastq_dirs:q} --capture-id {wildcards.capture:q} "
+        "--out {params.out:q} > {log:q} 2>&1"
 
 
 rule drop_test_import:
@@ -197,7 +196,7 @@ rule drop_test_import:
         capture_dir=lambda wildcards: DROP_TEST_DIR / wildcards.capture,
         tools=drop_test_tool_options,
     shell:
-        "drop-test import {params.capture_dir} {params.tools} > {log} 2>&1"
+        "drop-test import {params.capture_dir:q} {params.tools:q} > {log:q} 2>&1"
 
 
 rule drop_test_flags:
@@ -220,7 +219,7 @@ rule drop_test_flags:
     params:
         capture_dir=lambda wildcards: DROP_TEST_DIR / wildcards.capture,
     shell:
-        "drop-test flags {params.capture_dir} > {log} 2>&1"
+        "drop-test flags {params.capture_dir:q} > {log:q} 2>&1"
 
 
 rule drop_test_report:
@@ -245,7 +244,7 @@ rule drop_test_report:
     params:
         capture_dir=lambda wildcards: DROP_TEST_DIR / wildcards.capture,
     shell:
-        "drop-test report {params.capture_dir} > {log} 2>&1"
+        "drop-test report {params.capture_dir:q} > {log:q} 2>&1"
 
 
 localrules:
@@ -263,7 +262,7 @@ rule multiqc_web_summary:
     output:
         html=temp(report_dir / "multiqc/web_summaries/{capture}_web_summary.html"),
     shell:
-        "ln -sfr {input} {output}"
+        "ln -sfr {input:q} {output:q}"
 
 
 # MultiQC's Cell Ranger module reads the web summaries of `cellranger count` only.
@@ -297,11 +296,11 @@ rule multiqc:
     shell:
         """
         files=$(mktemp)
-        find -L {input.web_summaries} {input.reports} -type f \
+        trap 'rm -f "$files"' EXIT
+        find -L {input.web_summaries:q} {input.reports:q} -type f \
             ! -name '*_correlations_mqc.json' | sort >"$files"
         multiqc --strict --no-version-check --module cellranger --module custom_content \
-            --outdir {params.out} --file-list "$files" >{log} 2>&1
-        rm "$files"
+            --outdir {params.out:q} --file-list "$files" >{log:q} 2>&1
         """
 
 

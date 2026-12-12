@@ -52,7 +52,7 @@ read_library_molecules <- function(path, library_type = GENE_EXPRESSION) {
                  paste(gems, collapse = ", ")))
   }
   list(
-    cell = paste0(data$cell, "-", if (length(gems)) gems else 1L),
+    cell = paste0(data$cell, "-", gems, recycle0 = TRUE),
     umi = data$umi,
     gene = mi$genes[data$gene],
     reads = data$reads
@@ -71,12 +71,13 @@ chimeric_keep <- function(mol, min_frac) {
 
 subset_molecules <- function(mol, keep) lapply(mol, `[`, keep)
 
-# Count matrix of molecules over fixed rows (feature IDs) and columns (barcodes); molecules on a
-# barcode outside `barcodes` are counted in attr "outside".
+# A removal outside the raw matrix must stop the job before the cleaned matrix is written.
 count_matrix <- function(mol, features, barcodes) {
-  inside <- mol$cell %in% barcodes
+  rows <- match(mol$gene, features)
+  cols <- match(mol$cell, barcodes)
+  inside <- !is.na(rows) & !is.na(cols)
   m <- makeCountMatrix(
-    match(mol$gene[inside], features), match(mol$cell[inside], barcodes),
+    rows[inside], cols[inside],
     all.genes = seq_along(features), all.cells = seq_along(barcodes)
   )
   dimnames(m) <- list(features, barcodes)
@@ -212,7 +213,7 @@ write_outputs <- function(result, raw_matrix, out_matrix, out_barcodes, out_summ
     gene.id = features$ID, gene.symbol = features$Symbol, gene.type = GENE_EXPRESSION,
     type = "HDF5", version = "3", genome = raw_genome(raw_matrix), overwrite = TRUE
   )
-  file.rename(staging, out_matrix)
+  if (!file.rename(staging, out_matrix)) stop("Cannot write ", out_matrix)
 
   gz <- gzfile(out_barcodes, "w")
   write.table(result$per_barcode, gz, sep = "\t", quote = FALSE, row.names = FALSE)

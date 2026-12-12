@@ -124,6 +124,10 @@ check("some chimeric molecules were removed", res_chim$summary$n_molecules_remov
 check("only library A's features are in the output",
       all(rownames(res_chim$cleaned) %in% ref_chim$cleaned@Dimnames[[1]]))
 
+partial <- fns$count_matrix(list(gene = c("G1", "G2"), cell = c("A", "A")), "G1", "A")
+check("a missing feature counts as a removal outside the raw matrix",
+      attr(partial, "outside") == 1 && sum(partial) == 1)
+
 # ---- Part 3: both steps, and the input checks --------------------------------------
 res_both <- fns$clean_capture(swap_files[1], swap_files[2:3], raw1, min_frac = 0.8,
                               chimeric_drops = TRUE, library_type = "A")

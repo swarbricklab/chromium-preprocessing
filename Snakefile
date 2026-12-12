@@ -110,8 +110,8 @@ if config['params']['extras'].get('swapped-drops', False):
             "params.extras.ocm: set swapped-drops to false for an HTO or OCM run."
         )
     print("Running swapped-drops (index hopping removal)")
-    include: 'workflow/rules/swapped_drops.smk'
     validate(config, "workflow/schemas/swapped_drops.json")
+    include: 'workflow/rules/swapped_drops.smk'
     targets.extend(swapped_drops_targets())
 
 # Optionally run DropletUtils' tools on each raw matrix (barcodeRanks, ambientProfileEmpty, emptyDrops)
@@ -124,8 +124,8 @@ if config['params']['extras']['droplet-tools']:
             "params.extras.ocm: set droplet-tools to false for an HTO or OCM run."
         )
     print("Running droplet-tools (DropletUtils on the raw matrix)")
-    include: 'workflow/rules/droplet_tools.smk'
     validate(config, "workflow/schemas/droplet_tools.json")
+    include: 'workflow/rules/droplet_tools.smk'
     targets.extend(droplet_tools_targets())
 
 # Optionally write drop-test's diagnostics of every barcode and capture, and one MultiQC page

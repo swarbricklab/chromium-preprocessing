@@ -15,7 +15,8 @@ GENE_EXPRESSION <- "Gene Expression"
 read_gene_expression <- function(raw_matrix) {
   raw <- read10xCounts(raw_matrix, col.names = TRUE)
   gex <- rowData(raw)$Type == GENE_EXPRESSION
-  list(counts = counts(raw)[gex, , drop = FALSE], features = rowData(raw)[gex, ])
+  # Read the sparse counts once. Repeated HDF5 access dominates the ambient profile on large runs.
+  list(counts = as(counts(raw)[gex, , drop = FALSE], "dgCMatrix"), features = rowData(raw)[gex, ])
 }
 
 dropletutils_version <- function() as.character(packageVersion("DropletUtils"))

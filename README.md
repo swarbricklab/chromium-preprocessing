@@ -476,7 +476,7 @@ Gene Expression molecules in the molecule file total the raw matrix's UMIs.
 
 When `params.extras.droplet-tools` is on, three rules run tools of
 [DropletUtils](https://bioconductor.org/packages/DropletUtils) on each capture's raw matrix. Each
-reads the Gene Expression features only. They measure, and no other rule reads their results.
+reads the Gene Expression features only. When enabled, drop-test imports the measurements.
 
 | Rule | Tool | What it finds |
 |---|---|---|
@@ -498,7 +498,7 @@ Three settings sit under `params.droplet-tools`:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `lower` | `100` | The floor of all three tools. `ambientProfileEmpty` and `emptyDrops` take the barcodes at or below it as empty, and `barcodeRanks` fits the curve above it |
+| `lower` | `100` | The positive UMI threshold of all three tools. `ambientProfileEmpty` and `emptyDrops` take the barcodes at or below it as empty, and `barcodeRanks` fits the curve above it |
 | `empty-drops` | `false` | Also run `emptyDrops` |
 | `seed` | `100` | The random seed set before `emptyDrops`, whose P values come from Monte Carlo simulations |
 
@@ -548,13 +548,14 @@ so creating that env needs access to the repository. HTO and OCM runs are not su
 files are written per sample.
 
 To add these outputs to finished captures without re-running Cell Ranger, request them with
-`--allowed-rules` and `--rerun-triggers mtime`. The first keeps every other rule out of the plan,
-and the second keeps a newer script or env file from re-planning a finished rule. The rules mark
-the kept Cell Ranger files `ancient()`, so a kept file that was touched or copied does not
-re-plan them either:
+`--allowed-rules` to keep Cell Ranger and the restructure rules out of the plan. These jobs
+mark the kept Cell Ranger files `ancient()` so that copying them does not trigger a new job.
+Keep the input and parameter triggers to pick up changed lane mates, tool choices and settings.
+If you replace a kept input or restore missing FASTQ files, force the affected job with
+`--forcerun`.
 
 ```bash
-snakemake <reports>/multiqc/multiqc_report.html --rerun-triggers mtime \
+snakemake <reports>/multiqc/multiqc_report.html --rerun-triggers mtime input params \
     --allowed-rules barcode_ranks ambient_profile empty_drops swapped_drops drop_test_counts \
     drop_test_molecules drop_test_alignments drop_test_fastq drop_test_import drop_test_flags \
     drop_test_report multiqc_web_summary multiqc ...
