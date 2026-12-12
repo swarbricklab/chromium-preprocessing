@@ -517,7 +517,12 @@ writes diagnostics of every barcode and of each capture, and [MultiQC](https://s
 builds one page over all captures. drop-test measures and flags. No other rule reads its tables,
 and no flag removes a barcode.
 
-Each capture gets seven jobs, one per drop-test command:
+The [configuration guide](config/README.md#drop-test) shows how to enable every tool and
+diagnostic together. The tools measure the original Gene Expression matrix. Index hopping
+and chimera removal write a separate copy. Only captures selected for cleaning have a
+`swapped_drops` result to import.
+
+Each capture gets seven jobs.
 
 | Rule | Command | Reads |
 |---|---|---|
@@ -533,6 +538,14 @@ They write under `<results>/drop_test/<capture>/`, and drop-test's column dictio
 (`columns.tsv` in its package) defines each column. `report` writes the capture's MultiQC custom
 content under `multiqc/` there. The alignments job reads contigs in parallel on its 8 threads,
 and the workflow profile requests 8 CPUs for it, so change the two together.
+
+The [drop-test settings template](config/templates/drop-test.yaml) enables ten more tables
+under `experimental/`. The molecules job measures satellites. The alignments job measures
+satellite edits, short cDNA and lane differences. It looks for `genes/genes.gtf` or
+`genes/genes.gtf.gz` under `ref.gene-expression` for short cDNA. Without the annotation it
+records `not_assessed`. Short cDNA needs 3' chemistry and a lane comparison needs multiple
+lanes. Check each table's status before interpreting its values. Use fresh results when
+disabling a diagnostic so the report cannot reuse a previous barcode table.
 
 Rule `multiqc` then reads every capture's `multiqc/` folder and writes
 `<reports>/multiqc/multiqc_report.html` with its data folder `multiqc_data/`. It leaves out
@@ -632,6 +645,10 @@ every file **except** those (which are checked for presence only), comparing `.g
 decompressed content. This was calibrated empirically by running the test twice and diffing:
 the count matrices, per-cell/summary CSVs, `.h5` matrices and VDJ references were all
 byte-identical across runs (see issue #137).
+
+Both test modes enable all diagnostics and tools. Their captures are partitions of a
+single library on two lanes. This tests the accounting for removed molecules. The removal
+rates do not estimate index hopping between independent libraries.
 
 drop-test's records (`<command>.json` under `drop_test/`) are checked for presence only too:
 they hold the versions of the tools and the size of each input, and the web summary's size
