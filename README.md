@@ -71,7 +71,7 @@ The workflow uses three provisioning mechanisms, selected per rule. Runs enable 
 | R + DropletUtils | index-hopping (and chimera) removal, `swapped_drops` | conda (`swapped_drops.yaml`) | DropletUtils ≥ 1.20 |
 | R + DropletUtils | rank curve, ambient profile and empty-droplet test, `barcode_ranks`, `ambient_profile`, `empty_drops` | conda (`swapped_drops.yaml`, the same env) | DropletUtils ≥ 1.20 |
 | drop-test | diagnostics of every barcode and capture, the `drop_test_*` rules | conda (`drop_test.yaml`), with drop-test by pip from its repository | the commit in `drop_test.yaml` |
-| MultiQC | one QC page over all captures, `multiqc` | conda (`multiqc.yaml`) | `1.35` |
+| MultiQC | cohort and capture reports, `multiqc` and `multiqc_capture` | conda (`multiqc.yaml`) | `1.35` |
 | Python + pandas / matplotlib / jinja2 | HTML reports, aggr CSV glue | conda (`html_reports.yaml`, `generate_aggr_csv.yaml`) | — |
 
 Notes:
@@ -514,15 +514,15 @@ HTO and OCM runs are not supported: their raw matrices are written per sample.
 
 When `params.extras.drop-test` is on, [drop-test](https://github.com/swarbricklab/drop-test)
 writes diagnostics of every barcode and of each capture, and [MultiQC](https://seqera.io/multiqc/)
-builds one page over all captures. drop-test measures and flags. No other rule reads its tables,
-and no flag removes a barcode.
+builds a cohort report and a detailed report for each capture. The flags are advisory.
+No flag removes a barcode.
 
 The [configuration guide](config/README.md#drop-test) shows how to enable every tool and
 diagnostic together. The tools measure the original Gene Expression matrix. Index hopping
 and chimera removal write a separate copy. Only captures selected for cleaning have a
 `swapped_drops` result to import.
 
-Each capture gets seven jobs.
+Seven rules run drop-test for each capture.
 
 | Rule | Command | Reads |
 |---|---|---|
@@ -535,9 +535,8 @@ Each capture gets seven jobs.
 | `drop_test_report` | `report` | The tables above |
 
 They write under `<results>/drop_test/<capture>/`, and drop-test's column dictionary
-(`columns.tsv` in its package) defines each column. `report` writes the capture's MultiQC custom
-content under `multiqc/` there. The alignments job reads contigs in parallel on its 8 threads,
-and the workflow profile requests 8 CPUs for it, so change the two together.
+(`columns.tsv` in its package) defines each column. The alignments job reads contigs in parallel
+on its 8 threads. The workflow profile requests 8 CPUs for it, so change the two together.
 
 The [drop-test settings template](config/templates/drop-test.yaml) enables ten more tables
 under `experimental/`. The molecules job measures satellites. The alignments job measures
@@ -547,13 +546,20 @@ records `not_assessed`. Short cDNA needs 3' chemistry and a lane comparison need
 lanes. Check each table's status before interpreting its values. Use fresh results when
 disabling a diagnostic so the report cannot reuse a previous barcode table.
 
-Rule `multiqc` then reads every capture's `multiqc/` folder and writes
-`<reports>/multiqc/multiqc_report.html` with its data folder `multiqc_data/`. It leaves out
-drop-test's correlation heat maps, which are one section per capture. In count mode it also reads
-Cell Ranger's web summaries with MultiQC's Cell Ranger module, which does not read those of
-`cellranger multi`, so the page of a multi run holds drop-test's sections only. MultiQC skips an
-HTML file whose name does not end in `summary.html`, so rule `multiqc_web_summary` links each web
-summary as `<capture>_web_summary.html` for the run.
+Open `<reports>/multiqc/multiqc_report.html` to compare captures. Select **Open a capture report**
+to inspect one capture's barcode distributions and correlations. Each capture page links back to
+the comparison. Keep the `captures/` folder beside the cohort report when copying the reports.
+
+| Rule | Input under each capture's results | Output under `<reports>/multiqc/` |
+|---|---|---|
+| `multiqc` | `multiqc/` from all captures | `multiqc_report.html` and `multiqc_data/` |
+| `multiqc_capture` | `multiqc_capture/` from one capture | `captures/<capture>.html` |
+
+For count runs, both reports show MultiQC's [Cell Ranger module](https://docs.seqera.io/multiqc/modules/cellranger) after General Statistics.
+Rule `multiqc_web_summary` links each web summary as `<capture>_web_summary.html` so the
+module can read it. The module does not read `cellranger multi` summaries. Both modes use
+drop-test's barcode rank curve. The package writes the same `multiqc_config.yaml` for each capture.
+Both reports use these settings to order sections and hide repeated metrics.
 
 [`drop_test.yaml`](workflow/envs/drop_test.yaml) fixes the versions of Python and of drop-test's
 dependencies, and pip installs drop-test from its GitHub repository at the commit the file names,
@@ -565,13 +571,15 @@ To add these outputs to finished captures without re-running Cell Ranger, reques
 mark the kept Cell Ranger files `ancient()` so that copying them does not trigger a new job.
 Keep the input and parameter triggers to pick up changed lane mates, tool choices and settings.
 If you replace a kept input or restore missing FASTQ files, force the affected job with
-`--forcerun`.
+`--forcerun`. The cohort target builds every linked capture page. To inspect just one capture,
+request `<reports>/multiqc/captures/<capture>.html` on its own.
 
 ```bash
-snakemake <reports>/multiqc/multiqc_report.html --rerun-triggers mtime input params \
+snakemake <reports>/multiqc/multiqc_report.html \
+    --rerun-triggers mtime input params \
     --allowed-rules barcode_ranks ambient_profile empty_drops swapped_drops drop_test_counts \
     drop_test_molecules drop_test_alignments drop_test_fastq drop_test_import drop_test_flags \
-    drop_test_report multiqc_web_summary multiqc ...
+    drop_test_report multiqc_web_summary multiqc multiqc_capture ...
 ```
 
 ## Tests
@@ -652,9 +660,10 @@ rates do not estimate index hopping between independent libraries.
 
 drop-test's records (`<command>.json` under `drop_test/`) are checked for presence only too:
 they hold the versions of the tools and the size of each input, and the web summary's size
-follows the folder the test ran in. drop-test's tables are compared. The MultiQC page and its
-data folder hold absolute paths and the time of the run, so `.dvcignore` keeps them out of the
-golden and the comparison skips them.
+follows the folder the test ran in. The comparison covers drop-test's tables and the MultiQC
+inputs for both reports. MultiQC embeds run details in its outputs, so `.dvcignore` excludes
+the pages and data folder from the golden. The [report check](.tests/check_multiqc.py)
+checks the links, section order and choice of plots on each page.
 
 Two sources of nondeterminism were *removed* rather than ignored, so the comparison covers
 them too:

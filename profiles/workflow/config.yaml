@@ -177,3 +177,7 @@ set-resources:
         threads: "1"
         mem: "8GB"
         runtime: "1h"
+    multiqc_capture:
+        threads: "1"
+        mem: "4GB"
+        runtime: "30m"
