@@ -49,6 +49,17 @@ IGNORE_DIR_PARTS = ("logs",)   # anything under a logs/ directory
 IGNORE_PATH_SUBSTRINGS = (
     os.path.join("web_summaries", "captures") + os.sep,
     os.path.join("cell_types", "captures") + os.sep,
+    # The MultiQC page and its data folder hold absolute paths and the time of the run, so
+    # .dvcignore keeps them out of the golden and they are skipped here.
+    os.path.join("reports", "multiqc") + os.sep,
+)
+# drop-test's record of each command, <command>.json, holds the versions of the tools and the size
+# of each input, and the web summary's size follows the folder the test ran in, since Cell Ranger
+# embeds its command line. The records are checked for presence only, and drop-test's tables are
+# compared.
+DROP_TEST_RECORDS = (
+    "counts.json", "molecules.json", "alignments.json", "fastq.json",
+    "import.json", "flags.json", "report.json",
 )
 
 
@@ -62,6 +73,8 @@ def is_ignored(rel):
         return True
     parts = rel.split(os.sep)
     if any(p in IGNORE_DIR_PARTS for p in parts):
+        return True
+    if "drop_test" in parts and base in DROP_TEST_RECORDS:
         return True
     return False
 

@@ -18,7 +18,7 @@ log_dir=Path(config['outs']['logs'])
 # (e.g. ocm) can then be added without breaking configs written before they
 # existed. Keep this list in sync with the flags consumed across the rules.
 _extras = config.setdefault('params', {}).setdefault('extras', {})
-for _flag in ('hto', 'ocm', 'aggr', 'predemux', 'annotate', 'droplet-tools'):
+for _flag in ('hto', 'ocm', 'aggr', 'predemux', 'annotate', 'droplet-tools', 'drop-test'):
     _extras.setdefault(_flag, False)
 
 include: 'workflow/rules/preflight.smk'
@@ -127,6 +127,19 @@ if config['params']['extras']['droplet-tools']:
     include: 'workflow/rules/droplet_tools.smk'
     validate(config, "workflow/schemas/droplet_tools.json")
     targets.extend(droplet_tools_targets())
+
+# Optionally write drop-test's diagnostics of every barcode and capture, and one MultiQC page
+if config['params']['extras']['drop-test']:
+    if config['params']['extras'].get('hto') or config['params']['extras'].get('ocm'):
+        # The rules read the capture-level files of a count or an ordinary multi run, which an
+        # HTO or OCM run does not write.
+        raise RuntimeError(
+            "params.extras.drop-test is not supported with params.extras.hto or "
+            "params.extras.ocm: set drop-test to false for an HTO or OCM run."
+        )
+    print("Running drop-test (diagnostics) and MultiQC")
+    include: 'workflow/rules/drop_test.smk'
+    targets.extend(drop_test_targets())
 
 # Optionally use 'cellranger annotate' to assign cell type labels
 if config['params']['extras']['annotate']:

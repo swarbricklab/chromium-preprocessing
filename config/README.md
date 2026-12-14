@@ -88,6 +88,7 @@ The `extras` sub-block defines which of the following optional `cellranger` feat
 - [hto](#hto): use hashtag oligos for HTO demux
 - [ocm](#ocm):  on-chip multiplexing (OCM)
 - [droplet-tools](#droplet-tools): DropletUtils' rank curve, ambient profile and empty-droplet test on each raw matrix
+- [drop-test](#drop-test): drop-test's diagnostics of every barcode and capture, and one MultiQC page
 
 The detailed specifications for each "extra" option are made in separate blocks for each option.
 See the links above for details.
@@ -184,6 +185,13 @@ Set `params.extras.droplet-tools: true` to run DropletUtils' `barcodeRanks` and
 the floor `lower` (default 100), turns on `emptyDrops` with `empty-drops: true` (default false)
 and sets its `seed` (default 100). See [Droplet tools](../README.md#droplet-tools) for the outputs
 and for how to choose the floor. Not supported with `hto` or `ocm`.
+
+##### drop-test
+
+Set `params.extras.drop-test: true` to write drop-test's diagnostics of every barcode and capture
+and one MultiQC page over all captures. It has no options block. See
+[Diagnostics with drop-test](../README.md#diagnostics-with-drop-test) for the rules and outputs.
+Not supported with `hto` or `ocm`.
 
 ## Samplesheets
 

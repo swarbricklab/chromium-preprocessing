@@ -47,6 +47,9 @@ params:
     # Run DropletUtils' barcodeRanks and ambientProfileEmpty (and optionally emptyDrops) on each
     # raw matrix (see README, 'Droplet tools')
     droplet-tools: false
+    # Write drop-test's diagnostics of every barcode and capture, and one MultiQC page over all
+    # captures (see README, 'Diagnostics with drop-test')
+    drop-test: false
   # Options for 'cellranger count'
   # Values listed below are defaults
   # Uncomment/edit to change cellranger behaviour

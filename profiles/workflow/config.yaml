@@ -141,3 +141,39 @@ set-resources:
         threads: "1"
         mem: "24GB"
         runtime: "1h"
+    # drop-test, one capture per job. Peaks measured on real captures of Cell Ranger 9.0.1: counts
+    # 3.1 GB and 18 s; molecules 10.2 GB and 2 minutes (424 million molecules); alignments with
+    # 16 workers 11 GB in the main process and 2.3 GB per worker, 64 minutes on the largest BAM;
+    # fastq 35 minutes. The rule's threads are alignments' --threads, so set both together.
+    drop_test_counts:
+        threads: "1"
+        mem: "8GB"
+        runtime: "30m"
+    drop_test_molecules:
+        threads: "1"
+        mem: "16GB"
+        runtime: "1h"
+    drop_test_alignments:
+        threads: "8"
+        mem: "48GB"
+        runtime: "4h"
+    drop_test_fastq:
+        threads: "1"
+        mem: "4GB"
+        runtime: "2h"
+    drop_test_import:
+        threads: "1"
+        mem: "4GB"
+        runtime: "30m"
+    drop_test_flags:
+        threads: "1"
+        mem: "4GB"
+        runtime: "30m"
+    drop_test_report:
+        threads: "1"
+        mem: "8GB"
+        runtime: "30m"
+    multiqc:
+        threads: "1"
+        mem: "8GB"
+        runtime: "1h"
