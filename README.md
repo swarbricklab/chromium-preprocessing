@@ -484,6 +484,11 @@ have hopped between libraries that shared a lane, so mates of mates do not chang
 result, and memory stays bounded by one capture's lane group. The job reads every mate's
 molecule file, so it needs memory for the molecules of the whole group.
 
+The rule requests 96,000 MB, or 151,552 MB when the raw matrix and all the molecule
+files together reach 4 GiB on disk. File size is a rough guide. Check peak memory on a
+large group before running the cohort, especially with chimera removal enabled. A memory
+setting for `swapped_drops` in the workflow profile overrides both requests.
+
 ### Outputs
 
 Under `<results>/swapped_drops/<capture>/`:

@@ -93,6 +93,9 @@ rule swapped_drops:
         chimeric_drops = SWAPPED_DROPS["chimeric-drops"],
         chimeric_min_frac = SWAPPED_DROPS["chimeric-min-frac"],
         library = "Gene Expression"
+    resources:
+        # The matrix and all lane mates' molecule files contribute to peak memory.
+        mem_mb=lambda wildcards, input: 151552 if input.size_mb >= 4096 else 96000
     conda:
         "../envs/swapped_drops.yaml"
     script:

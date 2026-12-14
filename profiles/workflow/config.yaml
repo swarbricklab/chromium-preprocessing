@@ -128,11 +128,9 @@ set-resources:
         threads: "1"
         mem: "4GB"
         runtime: "30m"
-    # Index-hopping removal: holds the molecules of a capture and all its lane mates at once.
-    # A first guess; tune after the first full run (the log has peak memory under PBS).
+    # The rule sets memory from the size of the capture and its lane mates.
     swapped_drops:
         threads: "1"
-        mem: "96GB"
         runtime: "4h"
     # DropletUtils on one raw matrix. emptyDrops peaked at 4.6 to 16.2 GB and took 2 to 5 minutes
     # on three 3' v3 captures of 1.9 to 3.2 million barcodes. The other two tools hold the same
