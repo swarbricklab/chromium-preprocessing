@@ -100,6 +100,7 @@ fi
 # Run the workflow (recreates .tests/integration/results).
 for test in $tests; do
     run_snakemake "config/tests/$test/config.yaml" "${sm_args[@]+"${sm_args[@]}"}"
+    python .tests/check_multiqc.py "$test" ".tests/integration/results/cellranger/${test}_test"
 done
 
 # Compare each mode against the golden.

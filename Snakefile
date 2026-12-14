@@ -128,7 +128,7 @@ if config['params']['extras']['droplet-tools']:
     include: 'workflow/rules/droplet_tools.smk'
     targets.extend(droplet_tools_targets())
 
-# Optionally write drop-test's diagnostics of every barcode and capture, and one MultiQC page
+# Report on the cohort and each capture when drop-test is enabled.
 if config['params']['extras']['drop-test']:
     if config['params']['extras'].get('hto') or config['params']['extras'].get('ocm'):
         # The rules read the capture-level files of a count or an ordinary multi run, which an

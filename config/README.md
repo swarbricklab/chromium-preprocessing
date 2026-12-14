@@ -91,7 +91,7 @@ The `extras` sub-block selects optional workflow steps.
 - [ocm](#ocm):  on-chip multiplexing (OCM)
 - [swapped-drops](#swapped-drops) writes a separate matrix after index hopping and optional chimera removal.
 - [droplet-tools](#droplet-tools): DropletUtils' rank curve, ambient profile and empty-droplet test on each raw matrix
-- [drop-test](#drop-test): drop-test's diagnostics of every barcode and capture, and one MultiQC page
+- [drop-test](#drop-test) writes barcode and capture diagnostics and builds the MultiQC reports.
 
 The detailed specifications for each "extra" option are made in separate blocks for each option.
 See the links above for details.
@@ -197,7 +197,7 @@ and for how to choose the floor. Not supported with `hto` or `ocm`.
 
 ##### drop-test
 
-Set `params.extras.drop-test: true` for diagnostics and one MultiQC page across captures.
+Set `params.extras.drop-test: true` for diagnostics, a cohort report and one report per capture.
 The workflow uses the drop-test defaults unless `deps.drop-test-config` names a YAML file.
 All seven commands read the same file. You can set the UMI floor, gene sets, sex markers
 and experimental switches there.

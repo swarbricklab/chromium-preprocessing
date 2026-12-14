@@ -109,7 +109,7 @@
             },
             "drop-test": {
               "type": "boolean",
-              "description": "If true, drop-test writes diagnostics of every barcode and capture, and MultiQC writes one page over all captures."
+              "description": "If true, drop-test writes barcode and capture diagnostics. MultiQC reports on the cohort and each capture."
             }
           },
           "predemux": {

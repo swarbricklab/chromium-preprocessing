@@ -1,13 +1,19 @@
 # workflow/rules/drop_test.smk
 #
-# drop-test's diagnostics of every barcode and of each capture, and one MultiQC page over all
-# captures. README.md, "Diagnostics with drop-test", describes the rules and their outputs.
+# drop-test measures each barcode and capture. MultiQC reports on the cohort and each capture.
+# README.md, "Diagnostics with drop-test", describes the rules and their outputs.
+
+from html import escape
+from urllib.parse import quote
 
 import yaml
 
 DROP_TEST_DIR = out_dir / "drop_test"
 DROP_TEST_CONFIG = config["deps"].get("drop-test-config")
-DROP_TEST_SETTINGS = [DROP_TEST_CONFIG] if DROP_TEST_CONFIG else []
+# A different package pin can change the column dictionary, even on runs that check only mtime.
+DROP_TEST_SETTINGS = [Path(workflow.basedir) / "workflow/envs/drop_test.yaml"]
+if DROP_TEST_CONFIG:
+    DROP_TEST_SETTINGS.append(DROP_TEST_CONFIG)
 DROP_TEST_OPTIONS = ["--config", DROP_TEST_CONFIG] if DROP_TEST_CONFIG else []
 
 # Only the experimental switches change the DAG. The CLI applies all defaults and validates the file.
@@ -293,8 +299,7 @@ rule drop_test_flags:
 
 rule drop_test_report:
     """
-    Reduce the capture's tables to MultiQC custom content, one file per section of the page, under
-    multiqc/.
+    Prepare MultiQC content for the cohort and for this capture alone.
     """
     input:
         rules.drop_test_counts.output,
@@ -305,7 +310,9 @@ rule drop_test_report:
         rules.drop_test_flags.output,
         settings=DROP_TEST_SETTINGS,
     output:
-        multiqc=directory(DROP_TEST_DIR / "{capture}/multiqc"),
+        config=DROP_TEST_DIR / "{capture}/multiqc_config.yaml",
+        cohort=directory(DROP_TEST_DIR / "{capture}/multiqc"),
+        detail=directory(DROP_TEST_DIR / "{capture}/multiqc_capture"),
         record=DROP_TEST_DIR / "{capture}/report.json",
     log:
         log_dir / "drop_test/report/{capture}.log",
@@ -336,25 +343,55 @@ rule multiqc_web_summary:
         "ln -sfr {input:q} {output:q}"
 
 
-# MultiQC's Cell Ranger module reads the web summaries of `cellranger count` only.
-if mode == "count":
-    DROP_TEST_WEB_SUMMARIES = expand(
-        rules.multiqc_web_summary.output.html, capture=captures.index
+# MultiQC's Cell Ranger module reads the web summaries of cellranger count only.
+MULTIQC_SUMMARY = [rules.multiqc_web_summary.output.html] if mode == "count" else []
+
+
+def capture_links(wildcards):
+    """Keep the list of capture reports folded on large cohorts."""
+    links = [
+        '<a href="captures/{}.html">{}</a>'.format(
+            quote(capture, safe=""), escape(capture)
+        )
+        for capture in captures.index
+    ]
+    return (
+        "<details><summary>Open a capture report</summary>"
+        + " · ".join(links)
+        + "</details>"
     )
-else:
-    DROP_TEST_WEB_SUMMARIES = []
+
+
+rule multiqc_capture:
+    """Show the diagnostics of one capture, including its barcode distributions."""
+    input:
+        settings=rules.drop_test_report.output.config,
+        summary=MULTIQC_SUMMARY,
+        report=rules.drop_test_report.output.detail,
+    output:
+        html=report_dir / "multiqc/captures/{capture}.html",
+    log:
+        log_dir / "multiqc/captures/{capture}.log",
+    conda:
+        "../envs/multiqc.yaml"
+    params:
+        out=report_dir / "multiqc/captures",
+        title=lambda wildcards: "Capture " + escape(wildcards.capture),
+        link='<a href="../multiqc_report.html">Compare all captures</a>',
+    shell:
+        "multiqc --strict --no-version-check --module cellranger --module custom_content "
+        "--config {input.settings:q} --outdir {params.out:q} --no-data-dir "
+        "--title {params.title:q} --filename={wildcards.capture:q}.html --comment {params.link:q} "
+        "{input.summary:q} {input.report:q} > {log:q} 2>&1"
 
 
 rule multiqc:
-    """
-    One MultiQC page over all captures, from drop-test's custom content and, in count mode, Cell
-    Ranger's web summaries. Both name a sample by the capture, so a capture's values share a row.
-    drop-test's correlation heat maps are left out, since each is a section of its own. MultiQC's
-    --ignore does not stop custom content found by its file name, so the files are listed.
-    """
+    """Compare the captures in one report."""
     input:
-        web_summaries=DROP_TEST_WEB_SUMMARIES,
-        reports=expand(rules.drop_test_report.output.multiqc, capture=captures.index),
+        settings=expand(rules.drop_test_report.output.config, capture=captures.index),
+        pages=expand(rules.multiqc_capture.output.html, capture=captures.index),
+        summaries=expand(MULTIQC_SUMMARY, capture=captures.index),
+        reports=expand(rules.drop_test_report.output.cohort, capture=captures.index),
     output:
         html=report_dir / "multiqc/multiqc_report.html",
         data=directory(report_dir / "multiqc/multiqc_data"),
@@ -364,16 +401,16 @@ rule multiqc:
         "../envs/multiqc.yaml"
     params:
         out=report_dir / "multiqc",
+        links=capture_links,
     shell:
-        """
-        files=$(mktemp)
-        trap 'rm -f "$files"' EXIT
-        find -L {input.web_summaries:q} {input.reports:q} -type f \
-            ! -name '*_correlations_mqc.json' | sort >"$files"
-        multiqc --strict --no-version-check --module cellranger --module custom_content \
-            --outdir {params.out:q} --file-list "$files" >{log:q} 2>&1
-        """
+        "multiqc --strict --no-version-check --module cellranger --module custom_content "
+        "--config {input.settings[0]:q} --outdir {params.out:q} "
+        "--title 'Capture comparison' --filename multiqc_report.html --comment {params.links:q} "
+        "{input.summaries:q} {input.reports:q} > {log:q} 2>&1"
 
 
 def drop_test_targets():
-    return [rules.multiqc.output.html, rules.multiqc.output.data]
+    return [
+        rules.multiqc.output.html,
+        rules.multiqc.output.data,
+    ]
