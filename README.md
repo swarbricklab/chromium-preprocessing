@@ -69,6 +69,7 @@ The workflow uses three provisioning mechanisms, selected per rule. Runs enable 
 | csvkit | summary table assembly (`cr_summarise`) | conda (`workflow/envs/csvkit.yaml`) | `1.5.0` |
 | R + Seurat / DropletUtils | predemux cell filtering & per-barcode sex typing | conda (`predemux.yaml`, `predemux_sex.yaml`) | R ≥ 4.2, Seurat 5.2 |
 | R + DropletUtils | index-hopping (and chimera) removal, `swapped_drops` | conda (`swapped_drops.yaml`) | DropletUtils ≥ 1.20 |
+| R + DropletUtils | rank curve, ambient profile and empty-droplet test, `barcode_ranks`, `ambient_profile`, `empty_drops` | conda (`swapped_drops.yaml`, the same env) | DropletUtils ≥ 1.20 |
 | Python + pandas / matplotlib / jinja2 | HTML reports, aggr CSV glue | conda (`html_reports.yaml`, `generate_aggr_csv.yaml`) | — |
 
 Notes:
@@ -469,6 +470,44 @@ Gene Expression molecules in the molecule file total the raw matrix's UMIs.
   predemux, still use the uncleaned counts.
 - **Not supported with HTO or OCM runs.**
 
+## Droplet tools
+
+When `params.extras.droplet-tools` is on, three rules run tools of
+[DropletUtils](https://bioconductor.org/packages/DropletUtils) on each capture's raw matrix. Each
+reads the Gene Expression features only. They measure, and no other rule reads their results.
+
+| Rule | Tool | What it finds |
+|---|---|---|
+| `barcode_ranks` | `barcodeRanks` | The knee and the inflection of the barcode rank curve, from the barcodes above `lower` UMIs |
+| `ambient_profile` | `ambientProfileEmpty` | Each gene's UMIs in the barcodes of `lower` UMIs or fewer, and its share of the ambient RNA |
+| `empty_drops` | [`emptyDrops`](https://doi.org/10.1186/s13059-019-1662-y) | For each barcode above `lower` UMIs, a test of whether its counts could come from the ambient profile, with a P value and an FDR |
+
+Each rule writes a pair under `<results>/droplet_tools/<capture>/<tool>/`:
+
+| File | Contents |
+|---|---|
+| `<tool>.tsv.gz` | The tool's table under its own column names: one row per barcode for `barcode_ranks` and `empty_drops`, one row per gene for `ambient_profile` |
+| `summary.tsv` | One row: the capture, the settings, single values such as the knee, and the DropletUtils version |
+
+This is the pair that the `import` command of [drop-test](https://github.com/swarbricklab/drop-test)
+reads. Its `docs/tool_results.md` defines each column.
+
+Three settings sit under `params.droplet-tools`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `lower` | `100` | The floor of all three tools. `ambientProfileEmpty` and `emptyDrops` take the barcodes at or below it as empty, and `barcodeRanks` fits the curve above it |
+| `empty-drops` | `false` | Also run `emptyDrops` |
+| `seed` | `100` | The random seed set before `emptyDrops`, whose P values come from Monte Carlo simulations |
+
+The floor has to suit the run. Where empty droplets hold more UMIs than `lower`, the ambient
+profile comes from other droplets than Cell Ranger's ambient range, and `emptyDrops` calls many
+empty droplets as cells. In one capture whose empty droplets held about 1,000 UMIs, `emptyDrops`
+with a floor of 100 called 78,380 barcodes as cells against Cell Ranger's 22,603. For that reason
+`empty_drops` is off by default.
+
+HTO and OCM runs are not supported: their raw matrices are written per sample.
+
 ## Tests
 
 This module includes test data and a test script that verifies that the module can process this test data into the expected results.
@@ -484,6 +523,18 @@ has no R, so CI does not run it:
 
 ```bash
 Rscript .tests/unit/test_swapped_drops.R
+```
+
+### Unit test of the droplet-tools script
+
+`.tests/unit/test_droplet_tools.R` checks that `workflow/scripts/droplet_tools.R` reads only the
+Gene Expression features of a small simulated raw matrix with Antibody Capture features beside
+the genes, and runs each rule once through a mock `snakemake` object. It needs R with the rules'
+env ([`swapped_drops.yaml`](workflow/envs/swapped_drops.yaml)); GitHub CI has no R, so CI does
+not run it:
+
+```bash
+Rscript .tests/unit/test_droplet_tools.R
 ```
 
 ### Test data

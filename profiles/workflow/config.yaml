@@ -126,3 +126,18 @@ set-resources:
         threads: "1"
         mem: "96GB"
         runtime: "4h"
+    # DropletUtils on one raw matrix. emptyDrops peaked at 4.6 to 16.2 GB and took 2 to 5 minutes
+    # on three 3' v3 captures of 1.9 to 3.2 million barcodes. The other two tools hold the same
+    # matrix and little else.
+    barcode_ranks:
+        threads: "1"
+        mem: "16GB"
+        runtime: "30m"
+    ambient_profile:
+        threads: "1"
+        mem: "16GB"
+        runtime: "30m"
+    empty_drops:
+        threads: "1"
+        mem: "24GB"
+        runtime: "1h"
