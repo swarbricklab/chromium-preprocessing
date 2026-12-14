@@ -405,6 +405,22 @@ rule multiqc_capture:
         "{input.summary:q} {input.report:q} > {log:q} 2>&1"
 
 
+rule drop_test_cohort:
+    """Combine the capture summaries once for the cohort explorer."""
+    input:
+        expand(rules.drop_test_report.output.record, capture=captures.index),
+    output:
+        temp(report_dir / "multiqc/drop_test_cohort_mqc.json"),
+    log:
+        log_dir / "drop_test/cohort.log",
+    conda:
+        "../envs/drop_test.yaml"
+    params:
+        out=report_dir / "multiqc",
+    shell:
+        "drop-test cohort {input:q} --out {params.out:q} > {log:q} 2>&1"
+
+
 rule multiqc:
     """Compare the captures in one report."""
     input:
@@ -412,6 +428,7 @@ rule multiqc:
         pages=expand(rules.multiqc_capture.output.html, capture=captures.index),
         summaries=expand(MULTIQC_SUMMARY, capture=captures.index),
         reports=expand(rules.drop_test_report.output.cohort, capture=captures.index),
+        cohort=rules.drop_test_cohort.output,
     output:
         html=report_dir / "multiqc/multiqc_report.html",
         data=directory(report_dir / "multiqc/multiqc_data"),
@@ -426,7 +443,7 @@ rule multiqc:
         "multiqc --strict --no-version-check --module cellranger --module custom_content "
         "--config {input.settings[0]:q} --outdir {params.out:q} "
         "--title 'Capture comparison' --filename multiqc_report.html --comment {params.links:q} "
-        "{input.summaries:q} {input.reports:q} > {log:q} 2>&1"
+        "{input.summaries:q} {input.reports:q} {input.cohort:q} > {log:q} 2>&1"
 
 
 def drop_test_targets():

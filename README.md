@@ -551,13 +551,21 @@ The report reads `index_type` and `lanes` from `captures.csv` when supplied. Wit
 Cell Ranger's coarse cell types are suggestions before quality control. The report matches
 them to called cells by barcode. These labels do not affect flags or filtering.
 
-Open `<reports>/multiqc/multiqc_report.html` to compare captures. Select **Open a capture report**
-to inspect one capture's barcode distributions and correlations. Each capture page links back to
-the comparison. Keep the `captures/` folder beside the cohort report when copying the reports.
+Open `<reports>/multiqc/multiqc_report.html` to compare capture medians. When annotations
+are available, compare the same suggested cell type across captures or see how the types
+differ within each capture. Check how many cells contribute to each median.
 
-| Rule | Input under each capture's results | Output under `<reports>/multiqc/` |
+Select **Open a capture report** to inspect individual cells. Try limits on two measurements
+and compare the other diagnostics inside and outside those limits. The preview leaves
+the barcode tables unchanged. Each capture page links back to the comparison. Keep the
+`captures/` folder beside the cohort report when copying the reports.
+
+The `drop_test_cohort` rule combines the summaries in each capture's `report.json`.
+The cohort explorer uses these summaries and contains no individual barcodes.
+
+| Rule | Input | Output under `<reports>/multiqc/` |
 |---|---|---|
-| `multiqc` | `multiqc/` from all captures | `multiqc_report.html` and `multiqc_data/` |
+| `multiqc` | `multiqc/` from all captures and the combined summaries | `multiqc_report.html` and `multiqc_data/` |
 | `multiqc_capture` | `multiqc_capture/` from one capture | `captures/<capture>.html` |
 
 For count runs, both reports show MultiQC's [Cell Ranger module](https://docs.seqera.io/multiqc/modules/cellranger) after General Statistics.
@@ -584,7 +592,7 @@ snakemake <reports>/multiqc/multiqc_report.html \
     --rerun-triggers mtime input params \
     --allowed-rules barcode_ranks ambient_profile empty_drops swapped_drops drop_test_counts \
     drop_test_molecules drop_test_alignments drop_test_fastq drop_test_import drop_test_flags \
-    drop_test_report multiqc_web_summary multiqc multiqc_capture ...
+    drop_test_report drop_test_cohort multiqc_web_summary multiqc multiqc_capture ...
 ```
 
 ## Tests

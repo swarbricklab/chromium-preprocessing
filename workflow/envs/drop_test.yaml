@@ -15,4 +15,4 @@ dependencies:
   - conda-forge::pip
   - pip:
       - PyYAML==6.0.4
-      - git+ssh://git@github.com/swarbricklab/drop-test.git@202a56e4016a2d6797d5f640780ca681211c0306
+      - git+ssh://git@github.com/swarbricklab/drop-test.git@a4a059c6dfa0fa8aa68392b432da32c6c4d6db54
