@@ -410,14 +410,14 @@ rebuild, and the other predemux rules are untouched.
 
 On a single-index library, a read whose index hopped from another library on the same lane
 is assigned to the wrong capture. Its molecule then appears in a capture it never came from.
-With dual indexes the hopped read carries an index pair that matches no library and is
-discarded, so dual-index captures need no cleaning.
+With unique dual indexes, a single hop normally produces an unexpected pair that
+demultiplexing can reject. Check which indexes were used before excluding a library.
 
 When `params.extras.swapped-drops` is on, rule `swapped_drops` writes a cleaned copy of
 each selected capture's raw matrix, using DropletUtils' rules ([Griffiths et al.,
 2018](https://doi.org/10.1038/s41467-018-05083-x)):
 
-- **swappedDrops (always).** A molecule (barcode, UMI, gene) held by more than one library
+- **swappedDrops (with lane mates).** A molecule (barcode, UMI, gene) held by more than one library
   on a lane is kept only in the library that gives it the most reads, and only if those
   reads are at least `min-frac` of its reads over all of them. It is removed everywhere
   else.
@@ -426,7 +426,47 @@ each selected capture's raw matrix, using DropletUtils' rules ([Griffiths et al.
   reads is kept if it has at least `chimeric-min-frac` of their reads; otherwise all are
   removed. This step runs first, in every library the job reads.
 
+### Recover capture metadata from finished runs
+
+For count or ordinary multi runs with BAMs, the optional `capture_metadata` rule fills
+blank `index_type` and `lanes` fields in a copy of the capture sheet. Start with the
+original sheet and `params.extras.swapped-drops: false`. Use the same profile and
+environment settings as for the workflow. On a finished run restrict the rule list
+so that a missing input stops the job.
+
+```bash
+snakemake capture_metadata --configfile config.yaml \
+    --use-conda --allowed-rules capture_metadata
+```
+
+Review `<results>/capture_metadata/captures.csv` before using it. The rule keeps
+supplied fields, including an explicit `unknown`. The two source columns record
+where each value came from.
+
+* `lanes_source` is `supplied` or `bam_header`. The rule reads the flow cell and lane
+  from BAM read groups and uses the library comments to keep Gene Expression only.
+  It reads both BAMs of a multi run. Use the same `flowcell:lane` format for supplied
+  values in this step. The job stops on missing read groups or malformed lane IDs.
+* `index_type_source` is `supplied` or describes the web summary evidence. A Q30
+  measurement for I1 alone suggests single indexing (`web_i1_only`). Measurements
+  for I1 and I2 suggest dual indexing in count (`web_i1_i2`). An absent or
+  invalid I1 (`missing_i1`), an invalid I2 (`invalid_i2`) or an I2 in multi
+  (`multi_i2`) leaves the type unknown. In multi
+  the I2 measurement can belong to a different library.
+
+An observed index read cannot establish the library design. Check the suggestions
+against the sample sheet or sequencing records. Make any corrections in the original
+sheet and rerun the rule.
+
+Snakemake needs the lane mates when it builds the job list. In a second invocation
+set `deps.captures` to the reviewed sheet and enable swapped-drops. For a finished
+run use the [diagnostics-only targets and rules](#diagnostics-with-drop-test).
+Keep the original capture sheet for the Cell Ranger stages.
+
 ### Which captures, and their lane mates
+
+Without a lane mate, the job skips the swap comparison. Zero removals in this case
+say nothing about the hopping rate. Optional chimera removal can still run.
 
 Two optional columns of `captures.csv` drive the step:
 
@@ -598,6 +638,11 @@ snakemake <reports>/multiqc/multiqc_report.html \
 ## Tests
 
 This module includes test data and a test script that verifies that the module can process this test data into the expected results.
+
+### Test the capture sheet
+
+In the drop-test environment run `python .tests/unit/test_capture_metadata.py`.
+It checks count and multi summaries, mixed libraries and supplied metadata.
 
 ### Unit test of the swapped-drops script
 

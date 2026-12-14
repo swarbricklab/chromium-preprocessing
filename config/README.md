@@ -184,6 +184,8 @@ Mutually exclusive with `hto`.
 ##### swapped-drops
 
 Set `params.extras.swapped-drops: true` and supply `index_type` and `lanes` in `captures.csv`.
+For finished captures with BAMs, the [capture_metadata rule](../README.md#recover-capture-metadata-from-finished-runs)
+can fill missing fields in a copy of the sheet. Review it before setting `deps.captures` to that path.
 The default selects single-index captures. See [Index hopping](../README.md#index-hopping) for
 how to choose captures and identify their lane mates.
 

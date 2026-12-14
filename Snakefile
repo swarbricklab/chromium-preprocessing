@@ -100,6 +100,35 @@ if config['params']['extras']['predemux']:
     targets.extend(predemux_targets())
     validate(config, "workflow/schemas/predemux.json")
 
+# Lane mates are resolved while reading the capture sheet, before any jobs run.
+# Request this rule separately, then use its output as deps.captures.
+metadata_sheet = out_dir / "capture_metadata/captures.csv"
+if (
+    "gene-expression" in assays
+    and not _extras["hto"] and not _extras["ocm"]
+    and config["params"]["gene-expression"]["create-bam"]
+    and Path(config["deps"]["captures"]).resolve() != metadata_sheet.resolve()
+):
+    rule capture_metadata:
+        """Fill missing index types and lanes from web summaries and BAM headers."""
+        input:
+            sheet=config["deps"]["captures"],
+            program=Path(workflow.basedir) / "workflow/scripts/capture_metadata.py",
+            environment=Path(workflow.basedir) / "workflow/envs/drop_test.yaml",
+            web=expand(str(rules.restructure_summary.output.web), capture=captures.index),
+            assigned=expand(str(rules.restructure_bams.output.ass_bam), capture=captures.index),
+            unassigned=expand(str(rules.restructure_bams.output.unass_bam), capture=captures.index) if mode == "multi" else []
+        output:
+            metadata_sheet
+        log:
+            log_dir / "capture_metadata.log"
+        conda:
+            "workflow/envs/drop_test.yaml"
+        shell:
+            "python {input.program:q} {mode:q} {input.sheet:q} {output:q} "
+            "--web {input.web:q} --assigned {input.assigned:q} "
+            "--unassigned {input.unassigned:q} > {log:q} 2>&1"
+
 # Optionally remove index-hopped (and chimeric) molecules with DropletUtils
 if config['params']['extras'].get('swapped-drops', False):
     if config['params']['extras'].get('hto') or config['params']['extras'].get('ocm'):
@@ -153,5 +182,6 @@ wildcard_constraints:
     capture = "[^/]+"
 
 rule all:
+    default_target: True
     input:
         targets
