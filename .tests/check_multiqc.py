@@ -12,6 +12,12 @@ def check_page(path, mode, detail):
     assert 'id="drop_test_rank"' in html, path
     assert 'id="cellranger-count-bcrank-plot"' not in html, path
     assert ('id="drop_test_correlations"' in html) == detail, path
+    assert ('id="dt-explore"' in html) == detail, path
+    if detail:
+        assert 'id="drop_test_types"' in html and 'id="drop_test_shares"' in html, path
+    else:
+        assert 'id="drop_test_composition"' in html, path
+        assert 'id="drop_test_mito_distribution"' in html, path
     assert ('id="cellranger"' in html) == (mode == "count"), path
     if mode == "count":
         assert html.index('id="cellranger"') < html.index('id="drop_test_capture"'), path

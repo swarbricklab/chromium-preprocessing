@@ -297,6 +297,21 @@ rule drop_test_flags:
         "drop-test flags {params.options:q} {params.capture_dir:q} > {log:q} 2>&1"
 
 
+def drop_test_report_options(wildcards, input):
+    """Only the report reads the optional cell types and library metadata."""
+    options = DROP_TEST_OPTIONS.copy()
+    if input.cell_types:
+        options.extend(["--cell-types", input.cell_types[0]])
+    index = captures.loc[wildcards.capture].get("index_type")
+    if pd.notna(index) and str(index).strip():
+        options.extend(["--index-type", str(index).strip().lower()])
+    if "lanes" in captures:
+        lanes = sorted(_capture_lanes(wildcards.capture))
+        if lanes:
+            options.extend(["--lanes", ";".join(lanes)])
+    return options
+
+
 rule drop_test_report:
     """
     Prepare MultiQC content for the cohort and for this capture alone.
@@ -309,6 +324,11 @@ rule drop_test_report:
         rules.drop_test_import.output,
         rules.drop_test_flags.output,
         settings=DROP_TEST_SETTINGS,
+        cell_types=(
+            [out_dir / "annotation/{capture}/cell_types.csv"]
+            if config["params"]["extras"]["annotate"]
+            else []
+        ),
     output:
         config=DROP_TEST_DIR / "{capture}/multiqc_config.yaml",
         cohort=directory(DROP_TEST_DIR / "{capture}/multiqc"),
@@ -319,7 +339,7 @@ rule drop_test_report:
     conda:
         "../envs/drop_test.yaml"
     params:
-        options=DROP_TEST_OPTIONS,
+        options=drop_test_report_options,
         capture_dir=lambda wildcards: DROP_TEST_DIR / wildcards.capture,
     shell:
         "drop-test report {params.options:q} {params.capture_dir:q} > {log:q} 2>&1"
