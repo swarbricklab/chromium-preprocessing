@@ -44,6 +44,8 @@ def test_metadata(tmp_path):
         data = {"diagnostics": diagnostics}
         if mode == "count":
             data = {"summary": data}
+        else:
+            data["summary"] = "multi"
         web.write_text("const data = " + json.dumps(data))
         cmd = [
             executable,

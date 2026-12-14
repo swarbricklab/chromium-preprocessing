@@ -35,10 +35,9 @@ def find_assays(libraries):
         "Antibody Capture": "feature"
     }
     for assay in assays:
-        if assay not in mapping.keys():
-            print("Unexpected assay (feature_type) in libraries.csv: {}".format(assay))
-            exit()
-    return [mapping.get(assay, assay) for assay in assays]
+        if assay not in mapping:
+            raise ValueError(f"Unexpected feature_types in libraries.csv: {assay}")
+    return [mapping[assay] for assay in assays]
 
 # Determine which supported VDJ assays are present (VDJ-T or VDJ-B)
 def find_vdj_assays(libraries):

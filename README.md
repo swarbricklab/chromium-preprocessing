@@ -475,9 +475,9 @@ Two optional columns of `captures.csv` drive the step:
 | `index_type` | `single`, `dual`, or blank (unknown) | Which captures are cleaned: those whose type is in `params.swapped-drops.index-types` (default `["single"]`). |
 | `lanes` | `;`-separated lane IDs, e.g. `HVKNCDSX3:1;HVKNCDSX3:2` | Lane mates: the other captures of the run sharing at least one lane, whatever their index type (a dual-index library can still give reads to a single-index one). |
 
-Any consistent lane ID works, but flow cell plus lane is the natural one. A preflight check
-stops the run if either column is missing, if `index_type` has another value, or if a
-capture to be cleaned has no lanes.
+Use consistent lane IDs across the run. Both columns are required when swapped-drops
+is enabled. If any capture is selected for cleaning, every capture must have lanes,
+including dual-index captures that could be its mates.
 
 Each capture is cleaned in its own job against only its own lane mates. A molecule can only
 have hopped between libraries that shared a lane, so mates of mates do not change the
@@ -627,14 +627,14 @@ files are written per sample.
 To add these outputs to finished captures without re-running Cell Ranger, request them with
 `--allowed-rules` to keep Cell Ranger and the restructure rules out of the plan. These jobs
 mark the kept Cell Ranger files `ancient()` so that copying them does not trigger a new job.
-Keep the input and parameter triggers to pick up changed lane mates, tool choices and settings.
-If you replace a kept input or restore missing FASTQ files, force the affected job with
+Keep the default rerun triggers to pick up changes to code, environments and settings.
+Snakemake tracks FASTQ directory names as parameters. If files change at the same paths,
+force the affected jobs, including any swap comparisons that use a replaced molecule file, with
 `--forcerun`. The cohort target builds every linked capture page. To inspect just one capture,
 request `<reports>/multiqc/captures/<capture>.html` on its own.
 
 ```bash
 snakemake <reports>/multiqc/multiqc_report.html \
-    --rerun-triggers mtime input params \
     --allowed-rules barcode_ranks ambient_profile empty_drops swapped_drops drop_test_counts \
     drop_test_molecules drop_test_alignments drop_test_fastq drop_test_import drop_test_flags \
     drop_test_report drop_test_cohort multiqc_web_summary multiqc multiqc_capture ...

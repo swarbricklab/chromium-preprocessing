@@ -23,9 +23,10 @@ def index_evidence(path, mode):
         return "unknown", "missing_i1"
     if i2 is None:
         # Do not mistake an unreadable second measurement for an absent index read.
-        block = (data.get("summary") or {}).get("diagnostics") or data.get(
-            "diagnostics"
-        )
+        summary = data.get("summary")
+        block = summary.get("diagnostics") if isinstance(summary, dict) else None
+        if not isinstance(block, dict):
+            block = data["diagnostics"]
         if block.get("i2_bases_with_q30_frac") is not None:
             return "unknown", "invalid_i2"
         return "single", "web_i1_only"
