@@ -3,7 +3,8 @@
 # and multi modes) in CI without any real data. Mirrors config/tests/{count,multi}.
 set -eu
 # references (checked with os.path.exists at parse time) — dirs
-mkdir -p resources/transcriptomes/refdata-gex-GRCh38-2020-A
+mkdir -p resources/transcriptomes/refdata-gex-GRCh38-2020-A/genes
+touch resources/transcriptomes/refdata-gex-GRCh38-2020-A/genes/genes.gtf
 mkdir -p resources/vdj/refdata-cellranger-vdj-GRCh38-alts-ensembl-7.1.0
 # report resources — fixed named files
 mkdir -p resources/report

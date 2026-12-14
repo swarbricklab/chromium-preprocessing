@@ -24,25 +24,11 @@
 #   BAM is not touched: pileups still see hopped reads. Cell Ranger's cell calls were made on
 #   uncleaned counts.
 
-SWAPPED_DROPS = config["params"].get("swapped-drops", {})
-SWAPPED_DROPS_INDEX_TYPES = [str(t) for t in SWAPPED_DROPS.get("index-types", ["single"])]
-SWAPPED_DROPS_MIN_FRAC = float(SWAPPED_DROPS.get("min-frac", 0.8))
-CHIMERIC_DROPS = bool(SWAPPED_DROPS.get("chimeric-drops", False))
-CHIMERIC_MIN_FRAC = float(SWAPPED_DROPS.get("chimeric-min-frac", 0.8))
-
-
-def _capture_lanes(capture):
-    """The set of lane IDs captures.csv gives a capture (`;`-separated); empty if none."""
-    value = captures.loc[capture, "lanes"] if "lanes" in captures.columns else None
-    if value is None or pd.isna(value):
-        return set()
-    return {lane.strip() for lane in str(value).split(";") if lane.strip()}
+SWAPPED_DROPS = config["params"]["swapped-drops"]
 
 
 def _capture_index_type(capture):
     """The capture's `index_type` from captures.csv, lower case; 'unknown' when blank."""
-    if "index_type" not in captures.columns:
-        return "unknown"
     value = captures.loc[capture, "index_type"]
     if value is None or pd.isna(value) or str(value).strip() == "":
         return "unknown"
@@ -51,7 +37,7 @@ def _capture_index_type(capture):
 
 def swapped_drops_captures():
     """Captures this run cleans: those whose index type is listed in index-types."""
-    return [c for c in captures.index if _capture_index_type(c) in SWAPPED_DROPS_INDEX_TYPES]
+    return [c for c in captures.index if _capture_index_type(c) in SWAPPED_DROPS["index-types"]]
 
 
 def swapped_drops_mates(capture):
@@ -80,9 +66,9 @@ def _raw_matrix(capture):
 def _swapped_drops_inputs(wildcards):
     mates = swapped_drops_mates(wildcards.capture)
     return {
-        "molecule_info": _molecule_info(wildcards.capture),
-        "raw_matrix": _raw_matrix(wildcards.capture),
-        "mate_molecule_info": [_molecule_info(m) for m in mates],
+        "molecule_info": ancient(_molecule_info(wildcards.capture)),
+        "raw_matrix": ancient(_raw_matrix(wildcards.capture)),
+        "mate_molecule_info": [ancient(_molecule_info(m)) for m in mates],
     }
 
 
@@ -103,9 +89,9 @@ rule swapped_drops:
         log_dir/"swapped_drops/{capture}.log"
     params:
         mates = lambda wildcards: swapped_drops_mates(wildcards.capture),
-        min_frac = SWAPPED_DROPS_MIN_FRAC,
-        chimeric_drops = CHIMERIC_DROPS,
-        chimeric_min_frac = CHIMERIC_MIN_FRAC,
+        min_frac = SWAPPED_DROPS["min-frac"],
+        chimeric_drops = SWAPPED_DROPS["chimeric-drops"],
+        chimeric_min_frac = SWAPPED_DROPS["chimeric-min-frac"],
         library = "Gene Expression"
     conda:
         "../envs/swapped_drops.yaml"

@@ -74,9 +74,13 @@ def is_ignored(rel):
     parts = rel.split(os.sep)
     if any(p in IGNORE_DIR_PARTS for p in parts):
         return True
-    if "drop_test" in parts and base in DROP_TEST_RECORDS:
-        return True
     return False
+
+
+def compare_content(rel):
+    parts = rel.split(os.sep)
+    record = "drop_test" in parts and parts[-1] in DROP_TEST_RECORDS
+    return not record and not is_ignored(rel)
 
 
 def relfiles(root):
@@ -121,7 +125,7 @@ def main():
     # Content differences among compared (non-ignored) common files.
     content_diffs = []
     for rel in sorted(prod & gold):
-        if is_ignored(rel):
+        if not compare_content(rel):
             continue
         try:
             if content_hash(os.path.join(args.produced, rel)) != content_hash(os.path.join(args.golden, rel)):
@@ -129,7 +133,7 @@ def main():
         except OSError as e:
             content_diffs.append(f"{rel}  (read error: {e})")
 
-    n_compared = sum(1 for f in (prod & gold) if not is_ignored(f))
+    n_compared = sum(1 for f in (prod & gold) if compare_content(f))
     n_ignored = len(prod & gold) - n_compared
     ok = not (only_prod or only_gold or content_diffs)
 

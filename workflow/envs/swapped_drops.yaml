@@ -1,11 +1,11 @@
-# Environment for rule swapped_drops (DropletUtils' swappedDrops and chimericDrops)
+# All four rules share the release tested with drop-test and its result tables.
 name: swapped_drops
 channels:
   - conda-forge
   - bioconda
 dependencies:
   - r-base >=4.2
-  - bioconda::bioconductor-dropletutils >=1.20
+  - bioconda::bioconductor-dropletutils =1.30.0
   - r-matrix
   - r-hdf5r
   # read10xMolInfo(extract.library.info = TRUE) parses the library JSON with jsonlite,

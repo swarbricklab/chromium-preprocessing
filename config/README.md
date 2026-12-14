@@ -9,7 +9,7 @@ The config file is normally named `config.yaml` and is normally organised under 
 ### Templates
 
 Within this repo, template config files are provided under [config/templates](templates/).
-There are two template files, as follows:
+Choose a workflow template for the libraries in the run.
 - [config/templates/count/config.yaml](templates/count/config.yaml) -- for when only gene expression libraries are to be processed
 - [config/templates/multi/config.yaml](templates/multi/config.yaml) -- for when feature barcode (CITE/ADT/HTO) and/or VDJ libraries are also present
 
@@ -38,6 +38,7 @@ See the comments within the templates for the details of each item.
 This block lists data dependencies for the workflow, including the paths to
 - raw data
 - [samplesheets](#samplesheets)
+- optional [drop-test settings](#drop-test)
 
 #### refs
 
@@ -75,6 +76,7 @@ The following sub-blocks can be specified:
 - [annotate](#annotate)
 - [hto](#hto)
 - [ocm](#ocm)
+- [swapped-drops](#swapped-drops)
 - [droplet-tools](#droplet-tools)
 
 A summary of each sub-block is given below.
@@ -82,11 +84,12 @@ See the comments in the templates for details of each item.
 
 ##### extras
 
-The `extras` sub-block defines which of the following optional `cellranger` features should be used.
+The `extras` sub-block selects optional workflow steps.
 - [aggr](#aggr): use `cellranger aggr` to aggregate split pools
 - [annotate](#annotate): use 10X Cloud for automated cell-type annotations
 - [hto](#hto): use hashtag oligos for HTO demux
 - [ocm](#ocm):  on-chip multiplexing (OCM)
+- [swapped-drops](#swapped-drops) writes a separate matrix after index hopping and optional chimera removal.
 - [droplet-tools](#droplet-tools): DropletUtils' rank curve, ambient profile and empty-droplet test on each raw matrix
 - [drop-test](#drop-test): drop-test's diagnostics of every barcode and capture, and one MultiQC page
 
@@ -178,6 +181,12 @@ Set `params.extras.ocm: true` to enable **OCM (On-Chip Multiplexing) demultiplex
 `ocm_barcode_ids` and `sample` columns in the [captures](#captures-capturescsv) samplesheet.
 Mutually exclusive with `hto`.
 
+##### swapped-drops
+
+Set `params.extras.swapped-drops: true` and supply `index_type` and `lanes` in `captures.csv`.
+The default selects single-index captures. See [Index hopping](../README.md#index-hopping) for
+how to choose captures and identify their lane mates.
+
 ##### droplet-tools
 
 Set `params.extras.droplet-tools: true` to run DropletUtils' `barcodeRanks` and
@@ -188,10 +197,40 @@ and for how to choose the floor. Not supported with `hto` or `ocm`.
 
 ##### drop-test
 
-Set `params.extras.drop-test: true` to write drop-test's diagnostics of every barcode and capture
-and one MultiQC page over all captures. It has no options block. See
-[Diagnostics with drop-test](../README.md#diagnostics-with-drop-test) for the rules and outputs.
-Not supported with `hto` or `ocm`.
+Set `params.extras.drop-test: true` for diagnostics and one MultiQC page across captures.
+The workflow uses the drop-test defaults unless `deps.drop-test-config` names a YAML file.
+All seven commands read the same file. You can set the UMI floor, gene sets, sex markers
+and experimental switches there.
+
+To run every diagnostic and import every tool in count or ordinary multi mode, copy
+[`templates/drop-test.yaml`](templates/drop-test.yaml) to `config/chromium-preprocessing/drop-test.yaml`.
+Merge these settings into the matching blocks of the workflow config.
+
+```yaml
+deps:
+  drop-test-config: config/chromium-preprocessing/drop-test.yaml
+params:
+  extras:
+    drop-test: true
+    droplet-tools: true
+    swapped-drops: true
+  gene-expression:
+    create-bam: true
+  droplet-tools:
+    empty-drops: true
+    lower: 100
+  swapped-drops:
+    index-types: [single, dual, unknown]
+    chimeric-drops: true
+```
+
+Supply the [lane and index columns](../README.md#which-captures-and-their-lane-mates) in
+`captures.csv`. This example requests cleaned copies for every index type. Select only the
+types that need cleaning in your run. Check the [empty-droplet floor](../README.md#droplet-tools)
+against the data. The example uses the default of 100 UMIs.
+
+See [Diagnostics with drop-test](../README.md#diagnostics-with-drop-test) for the required
+inputs, outputs and limits. These steps do not support HTO or OCM runs.
 
 ## Samplesheets
 

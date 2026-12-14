@@ -47,6 +47,14 @@ def check_unique_captures():
             capture_subset=captures.loc[captures['pool'] == pool]
             return capture_subset['capture'].is_unique
 
+def _capture_lanes(capture):
+    """The set of lane IDs captures.csv gives a capture (`;`-separated); empty if none."""
+    value = captures.loc[capture, "lanes"]
+    if pd.isna(value):
+        return set()
+    return {lane.strip() for lane in str(value).split(";") if lane.strip()}
+
+
 # If swapped-drops is enabled, captures.csv must say each capture's index type and which
 # lanes the captures to be cleaned were sequenced on
 def check_swapped_drops_columns():
@@ -68,8 +76,7 @@ def check_swapped_drops_columns():
         print("params.extras.swapped-drops needs a 'lanes' column in captures.csv "
               "(the capture's sequencing lanes, ';'-separated, e.g. HVKNCDSX3:1;HVKNCDSX3:2)")
         return False
-    no_lanes = [c for c in cleaned
-                if pd.isna(captures.loc[c, 'lanes']) or not str(captures.loc[c, 'lanes']).strip()]
+    no_lanes = [c for c in cleaned if not _capture_lanes(c)]
     if no_lanes:
         print(f"Captures to be cleaned by swapped-drops have no lanes in captures.csv: {no_lanes}")
         return False

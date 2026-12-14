@@ -476,7 +476,7 @@ Gene Expression molecules in the molecule file total the raw matrix's UMIs.
 
 When `params.extras.droplet-tools` is on, three rules run tools of
 [DropletUtils](https://bioconductor.org/packages/DropletUtils) on each capture's raw matrix. Each
-reads the Gene Expression features only. They measure, and no other rule reads their results.
+reads the Gene Expression features only. When enabled, drop-test imports the measurements.
 
 | Rule | Tool | What it finds |
 |---|---|---|
@@ -498,7 +498,7 @@ Three settings sit under `params.droplet-tools`:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `lower` | `100` | The floor of all three tools. `ambientProfileEmpty` and `emptyDrops` take the barcodes at or below it as empty, and `barcodeRanks` fits the curve above it |
+| `lower` | `100` | The positive UMI threshold of all three tools. `ambientProfileEmpty` and `emptyDrops` take the barcodes at or below it as empty, and `barcodeRanks` fits the curve above it |
 | `empty-drops` | `false` | Also run `emptyDrops` |
 | `seed` | `100` | The random seed set before `emptyDrops`, whose P values come from Monte Carlo simulations |
 
@@ -517,7 +517,12 @@ writes diagnostics of every barcode and of each capture, and [MultiQC](https://s
 builds one page over all captures. drop-test measures and flags. No other rule reads its tables,
 and no flag removes a barcode.
 
-Each capture gets seven jobs, one per drop-test command:
+The [configuration guide](config/README.md#drop-test) shows how to enable every tool and
+diagnostic together. The tools measure the original Gene Expression matrix. Index hopping
+and chimera removal write a separate copy. Only captures selected for cleaning have a
+`swapped_drops` result to import.
+
+Each capture gets seven jobs.
 
 | Rule | Command | Reads |
 |---|---|---|
@@ -534,6 +539,14 @@ They write under `<results>/drop_test/<capture>/`, and drop-test's column dictio
 content under `multiqc/` there. The alignments job reads contigs in parallel on its 8 threads,
 and the workflow profile requests 8 CPUs for it, so change the two together.
 
+The [drop-test settings template](config/templates/drop-test.yaml) enables ten more tables
+under `experimental/`. The molecules job measures satellites. The alignments job measures
+satellite edits, short cDNA and lane differences. It looks for `genes/genes.gtf` or
+`genes/genes.gtf.gz` under `ref.gene-expression` for short cDNA. Without the annotation it
+records `not_assessed`. Short cDNA needs 3' chemistry and a lane comparison needs multiple
+lanes. Check each table's status before interpreting its values. Use fresh results when
+disabling a diagnostic so the report cannot reuse a previous barcode table.
+
 Rule `multiqc` then reads every capture's `multiqc/` folder and writes
 `<reports>/multiqc/multiqc_report.html` with its data folder `multiqc_data/`. It leaves out
 drop-test's correlation heat maps, which are one section per capture. In count mode it also reads
@@ -548,13 +561,14 @@ so creating that env needs access to the repository. HTO and OCM runs are not su
 files are written per sample.
 
 To add these outputs to finished captures without re-running Cell Ranger, request them with
-`--allowed-rules` and `--rerun-triggers mtime`. The first keeps every other rule out of the plan,
-and the second keeps a newer script or env file from re-planning a finished rule. The rules mark
-the kept Cell Ranger files `ancient()`, so a kept file that was touched or copied does not
-re-plan them either:
+`--allowed-rules` to keep Cell Ranger and the restructure rules out of the plan. These jobs
+mark the kept Cell Ranger files `ancient()` so that copying them does not trigger a new job.
+Keep the input and parameter triggers to pick up changed lane mates, tool choices and settings.
+If you replace a kept input or restore missing FASTQ files, force the affected job with
+`--forcerun`.
 
 ```bash
-snakemake <reports>/multiqc/multiqc_report.html --rerun-triggers mtime \
+snakemake <reports>/multiqc/multiqc_report.html --rerun-triggers mtime input params \
     --allowed-rules barcode_ranks ambient_profile empty_drops swapped_drops drop_test_counts \
     drop_test_molecules drop_test_alignments drop_test_fastq drop_test_import drop_test_flags \
     drop_test_report multiqc_web_summary multiqc ...
@@ -631,6 +645,10 @@ every file **except** those (which are checked for presence only), comparing `.g
 decompressed content. This was calibrated empirically by running the test twice and diffing:
 the count matrices, per-cell/summary CSVs, `.h5` matrices and VDJ references were all
 byte-identical across runs (see issue #137).
+
+Both test modes enable all diagnostics and tools. Their captures are partitions of a
+single library on two lanes. This tests the accounting for removed molecules. The removal
+rates do not estimate index hopping between independent libraries.
 
 drop-test's records (`<command>.json` under `drop_test/`) are checked for presence only too:
 they hold the versions of the tools and the size of each input, and the web summary's size

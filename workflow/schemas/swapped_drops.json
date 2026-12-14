@@ -7,6 +7,7 @@
       "type": "object",
       "properties": {
         "swapped-drops": {
+          "default": {},
           "type": "object",
           "description": "Options for removing index-hopped (and optionally chimeric) molecules. Omit the block to use the defaults.",
           "properties": {

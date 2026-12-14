@@ -1,0 +1,6 @@
+# Use this file with deps.drop-test-config to include all experimental diagnostics.
+experimental:
+  satellites: true
+  satellite_edits: true
+  short_cdna: true
+  lanes: true

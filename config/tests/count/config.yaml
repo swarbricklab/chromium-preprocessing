@@ -5,6 +5,7 @@
 # -- Dependencies -- #
 # Files and directories required for the workflow, including raw data, config data and reference data
 deps:
+  drop-test-config: "config/templates/drop-test.yaml"
   captures: "config/tests/count/captures.csv"
   libraries: "config/tests/count/libraries.csv"
   fastqs: ".tests/integration/data/tiny_pbmc"
@@ -35,6 +36,7 @@ params:
     aggr: false
     annotate: true
     predemux: true
+    swapped-drops: true
     droplet-tools: true
     drop-test: true
   gene-expression:
@@ -66,7 +68,9 @@ params:
       xist-min-cp10k: 1.0
       chrY-markers: "RPS4Y1,DDX3Y,UTY,USP9Y,EIF1AY,KDM5D"
       xist-gene: "XIST"
-  # Exercise emptyDrops in the test run (the multi test uses the defaults)
+  # The test captures are partitions of one library. They share both lanes.
+  swapped-drops:
+    index-types: ["unknown"]
+    chimeric-drops: true
   droplet-tools:
     empty-drops: true
-    

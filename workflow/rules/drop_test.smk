@@ -3,7 +3,53 @@
 # drop-test's diagnostics of every barcode and of each capture, and one MultiQC page over all
 # captures. README.md, "Diagnostics with drop-test", describes the rules and their outputs.
 
+import yaml
+
 DROP_TEST_DIR = out_dir / "drop_test"
+DROP_TEST_CONFIG = config["deps"].get("drop-test-config")
+DROP_TEST_SETTINGS = [DROP_TEST_CONFIG] if DROP_TEST_CONFIG else []
+DROP_TEST_OPTIONS = ["--config", DROP_TEST_CONFIG] if DROP_TEST_CONFIG else []
+
+# Only the experimental switches change the DAG. The CLI applies all defaults and validates the file.
+experiments = {}
+if DROP_TEST_CONFIG:
+    with open(DROP_TEST_CONFIG, encoding="utf-8") as settings:
+        options = yaml.safe_load(settings)
+    if options is not None:
+        if not isinstance(options, dict) or not isinstance(
+            options.get("experimental", {}), dict
+        ):
+            raise ValueError(
+                "{}: expected a mapping of drop-test settings".format(DROP_TEST_CONFIG)
+            )
+        experiments = options.get("experimental", {})
+
+DROP_TEST_GTF = []
+if experiments.get("short_cdna") and config["params"]["gene-expression"]["create-bam"]:
+    genes = Path(config["ref"]["gene-expression"]) / "genes"
+    for gtf in (genes / "genes.gtf", genes / "genes.gtf.gz"):
+        if gtf.is_file():
+            DROP_TEST_GTF = [str(gtf)]
+            break
+
+
+def drop_test_experimental(name, *tables):
+    """Only the enabled tables belong to the jobs that write them."""
+    folder = DROP_TEST_DIR / "{capture}/experimental"
+    barcodes = "barcodes_{}.tsv.gz".format(name)
+    if experiments.get(name):
+        return [folder / table for table in (barcodes, *tables)]
+    # The report reads every barcode table it finds. Do not mix in an old experiment.
+    for capture in captures.index:
+        previous = DROP_TEST_DIR / capture / "experimental" / barcodes
+        if previous.exists():
+            raise ValueError(
+                "{} would be reused with {} off. Use fresh results.".format(
+                    previous, name
+                )
+            )
+    return []
+
 
 # The kept Cell Ranger files that drop-test reads, as plain paths: a reference to another rule's
 # output would tie its job to these rules, and then --allowed-rules could not keep Cell Ranger and
@@ -65,10 +111,11 @@ def drop_test_tool_pairs(wildcards):
 
 def drop_test_tool_options(wildcards, input):
     """import's options, one per tool pair: --barcode-ranks TABLE SUMMARY and so on."""
-    return " ".join(
-        "--{} {} {}".format(name.replace("_", "-"), *getattr(input, name))
-        for name in drop_test_tool_pairs(wildcards)
-    )
+    options = []
+    for name in drop_test_tool_pairs(wildcards):
+        options.append("--" + name.replace("_", "-"))
+        options.extend(getattr(input, name))
+    return options
 
 
 rule drop_test_counts:
@@ -82,6 +129,7 @@ rule drop_test_counts:
         cells=DROP_TEST_CELLS,
         metrics=DROP_TEST_METRICS,
         web_summary=DROP_TEST_WEB_SUMMARY,
+        settings=DROP_TEST_SETTINGS,
     output:
         barcodes=DROP_TEST_DIR / "{capture}/barcodes_counts.tsv.gz",
         captures=DROP_TEST_DIR / "{capture}/captures_counts.tsv",
@@ -92,11 +140,12 @@ rule drop_test_counts:
     conda:
         "../envs/drop_test.yaml"
     params:
+        options=DROP_TEST_OPTIONS,
         out=DROP_TEST_DIR,
     shell:
-        "drop-test counts --raw-matrix {input.raw_matrix} --cells {input.cells} "
-        "--metrics {input.metrics} --web-summary {input.web_summary} "
-        "--capture-id {wildcards.capture} --out {params.out} > {log} 2>&1"
+        "drop-test counts {params.options:q} --raw-matrix {input.raw_matrix:q} --cells {input.cells:q} "
+        "--metrics {input.metrics:q} --web-summary {input.web_summary:q} "
+        "--capture-id {wildcards.capture:q} --out {params.out:q} > {log:q} 2>&1"
 
 
 rule drop_test_molecules:
@@ -107,19 +156,22 @@ rule drop_test_molecules:
     input:
         molecule_info=DROP_TEST_MOLECULES,
         cells=DROP_TEST_CELLS,
+        settings=DROP_TEST_SETTINGS,
     output:
         barcodes=DROP_TEST_DIR / "{capture}/barcodes_molecules.tsv.gz",
         captures=DROP_TEST_DIR / "{capture}/captures_molecules.tsv",
         record=DROP_TEST_DIR / "{capture}/molecules.json",
+        satellites=drop_test_experimental("satellites", "umi_bins_satellites.tsv"),
     log:
         log_dir / "drop_test/molecules/{capture}.log",
     conda:
         "../envs/drop_test.yaml"
     params:
+        options=DROP_TEST_OPTIONS,
         out=DROP_TEST_DIR,
     shell:
-        "drop-test molecules --molecule-info {input.molecule_info} --cells {input.cells} "
-        "--capture-id {wildcards.capture} --out {params.out} > {log} 2>&1"
+        "drop-test molecules {params.options:q} --molecule-info {input.molecule_info:q} --cells {input.cells:q} "
+        "--capture-id {wildcards.capture:q} --out {params.out:q} > {log:q} 2>&1"
 
 
 rule drop_test_alignments:
@@ -131,28 +183,37 @@ rule drop_test_alignments:
     """
     input:
         unpack(drop_test_bams),
+        gtf=DROP_TEST_GTF,
         cells=DROP_TEST_CELLS,
         raw_matrix=DROP_TEST_RAW_MATRIX,
+        settings=DROP_TEST_SETTINGS,
     output:
         barcodes=DROP_TEST_DIR / "{capture}/barcodes_alignments.tsv.gz",
         captures=DROP_TEST_DIR / "{capture}/captures_alignments.tsv",
         read_groups=DROP_TEST_DIR / "{capture}/read_groups.tsv",
         read_classes=DROP_TEST_DIR / "{capture}/read_classes.tsv",
         record=DROP_TEST_DIR / "{capture}/alignments.json",
+        lanes=drop_test_experimental("lanes", "lanes.tsv", "captures_lanes.tsv"),
+        short_cdna=drop_test_experimental("short_cdna", "captures_short_cdna.tsv"),
+        satellite_edits=drop_test_experimental(
+            "satellite_edits",
+            "captures_satellite_edits.tsv",
+            "barcode_pairs_satellite_edits.tsv.gz",
+        ),
     log:
         log_dir / "drop_test/alignments/{capture}.log",
     conda:
         "../envs/drop_test.yaml"
     threads: 8
     params:
-        bams=lambda wildcards, input: " ".join(
-            "--bam {}".format(bam) for bam in input.bams
-        ),
+        options=DROP_TEST_OPTIONS,
+        bams=lambda wildcards, input: ["--bam=" + bam for bam in input.bams],
+        gtf=["--gtf=" + path for path in DROP_TEST_GTF],
         out=DROP_TEST_DIR,
     shell:
-        "drop-test alignments {params.bams} --cells {input.cells} "
-        "--raw-matrix {input.raw_matrix} --threads {threads} "
-        "--capture-id {wildcards.capture} --out {params.out} > {log} 2>&1"
+        "drop-test alignments {params.options:q} {params.bams:q} {params.gtf:q} --cells {input.cells:q} "
+        "--raw-matrix {input.raw_matrix:q} --threads {threads} "
+        "--capture-id {wildcards.capture:q} --out {params.out:q} > {log:q} 2>&1"
 
 
 rule drop_test_fastq:
@@ -160,6 +221,8 @@ rule drop_test_fastq:
     Read the FASTQ files that the capture's Gene Expression library was counted from. The tables
     hold each file's format, sampled records and read count.
     """
+    input:
+        settings=DROP_TEST_SETTINGS,
     output:
         files=DROP_TEST_DIR / "{capture}/fastq_files.tsv",
         captures=DROP_TEST_DIR / "{capture}/captures_fastq.tsv",
@@ -169,11 +232,12 @@ rule drop_test_fastq:
     conda:
         "../envs/drop_test.yaml"
     params:
+        options=DROP_TEST_OPTIONS,
         fastq_dirs=drop_test_fastq_dirs,
         out=DROP_TEST_DIR,
     shell:
-        "drop-test fastq {params.fastq_dirs} --capture-id {wildcards.capture} "
-        "--out {params.out} > {log} 2>&1"
+        "drop-test fastq {params.options:q} {params.fastq_dirs:q} --capture-id {wildcards.capture:q} "
+        "--out {params.out:q} > {log:q} 2>&1"
 
 
 rule drop_test_import:
@@ -184,6 +248,7 @@ rule drop_test_import:
     input:
         unpack(drop_test_tool_pairs),
         counts=rules.drop_test_counts.output,
+        settings=DROP_TEST_SETTINGS,
     output:
         barcodes=DROP_TEST_DIR / "{capture}/barcodes_imported.tsv.gz",
         captures=DROP_TEST_DIR / "{capture}/captures_imported.tsv",
@@ -194,10 +259,11 @@ rule drop_test_import:
     conda:
         "../envs/drop_test.yaml"
     params:
+        options=DROP_TEST_OPTIONS,
         capture_dir=lambda wildcards: DROP_TEST_DIR / wildcards.capture,
         tools=drop_test_tool_options,
     shell:
-        "drop-test import {params.capture_dir} {params.tools} > {log} 2>&1"
+        "drop-test import {params.options:q} {params.capture_dir:q} {params.tools:q} > {log:q} 2>&1"
 
 
 rule drop_test_flags:
@@ -209,6 +275,7 @@ rule drop_test_flags:
         counts=rules.drop_test_counts.output,
         fastq=rules.drop_test_fastq.output,
         imported=rules.drop_test_import.output,
+        settings=DROP_TEST_SETTINGS,
     output:
         barcodes=DROP_TEST_DIR / "{capture}/barcodes_flags.tsv.gz",
         captures=DROP_TEST_DIR / "{capture}/captures_flags.tsv",
@@ -218,9 +285,10 @@ rule drop_test_flags:
     conda:
         "../envs/drop_test.yaml"
     params:
+        options=DROP_TEST_OPTIONS,
         capture_dir=lambda wildcards: DROP_TEST_DIR / wildcards.capture,
     shell:
-        "drop-test flags {params.capture_dir} > {log} 2>&1"
+        "drop-test flags {params.options:q} {params.capture_dir:q} > {log:q} 2>&1"
 
 
 rule drop_test_report:
@@ -235,6 +303,7 @@ rule drop_test_report:
         rules.drop_test_fastq.output,
         rules.drop_test_import.output,
         rules.drop_test_flags.output,
+        settings=DROP_TEST_SETTINGS,
     output:
         multiqc=directory(DROP_TEST_DIR / "{capture}/multiqc"),
         record=DROP_TEST_DIR / "{capture}/report.json",
@@ -243,9 +312,10 @@ rule drop_test_report:
     conda:
         "../envs/drop_test.yaml"
     params:
+        options=DROP_TEST_OPTIONS,
         capture_dir=lambda wildcards: DROP_TEST_DIR / wildcards.capture,
     shell:
-        "drop-test report {params.capture_dir} > {log} 2>&1"
+        "drop-test report {params.options:q} {params.capture_dir:q} > {log:q} 2>&1"
 
 
 localrules:
@@ -263,7 +333,7 @@ rule multiqc_web_summary:
     output:
         html=temp(report_dir / "multiqc/web_summaries/{capture}_web_summary.html"),
     shell:
-        "ln -sfr {input} {output}"
+        "ln -sfr {input:q} {output:q}"
 
 
 # MultiQC's Cell Ranger module reads the web summaries of `cellranger count` only.
@@ -297,11 +367,11 @@ rule multiqc:
     shell:
         """
         files=$(mktemp)
-        find -L {input.web_summaries} {input.reports} -type f \
+        trap 'rm -f "$files"' EXIT
+        find -L {input.web_summaries:q} {input.reports:q} -type f \
             ! -name '*_correlations_mqc.json' | sort >"$files"
         multiqc --strict --no-version-check --module cellranger --module custom_content \
-            --outdir {params.out} --file-list "$files" >{log} 2>&1
-        rm "$files"
+            --outdir {params.out:q} --file-list "$files" >{log:q} 2>&1
         """
 
 
