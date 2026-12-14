@@ -532,7 +532,7 @@ Seven rules run drop-test for each capture.
 | `drop_test_fastq` | `fastq` | The folders of the Gene Expression FASTQ files that `libraries.csv` lists. A folder that is missing does not stop the run: its tables say so |
 | `drop_test_import` | `import` | The pairs of the published tools this run made for the capture: those of [Droplet tools](#droplet-tools), and that of `swapped_drops` for each capture it cleans |
 | `drop_test_flags` | `flags` | The tables above |
-| `drop_test_report` | `report` | The tables above |
+| `drop_test_report` | `report` | The tables above, optional library metadata and Cell Ranger annotations |
 
 They write under `<results>/drop_test/<capture>/`, and drop-test's column dictionary
 (`columns.tsv` in its package) defines each column. The alignments job reads contigs in parallel
@@ -545,6 +545,11 @@ satellite edits, short cDNA and lane differences. It looks for `genes/genes.gtf`
 records `not_assessed`. Short cDNA needs 3' chemistry and a lane comparison needs multiple
 lanes. Check each table's status before interpreting its values. Use fresh results when
 disabling a diagnostic so the report cannot reuse a previous barcode table.
+
+The report reads `index_type` and `lanes` from `captures.csv` when supplied. With
+`params.extras.annotate: true`, it also reads `<results>/annotation/<capture>/cell_types.csv`.
+Cell Ranger's coarse cell types are suggestions before quality control. The report matches
+them to called cells by barcode. These labels do not affect flags or filtering.
 
 Open `<reports>/multiqc/multiqc_report.html` to compare captures. Select **Open a capture report**
 to inspect one capture's barcode distributions and correlations. Each capture page links back to

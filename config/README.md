@@ -198,6 +198,10 @@ and for how to choose the floor. Not supported with `hto` or `ocm`.
 ##### drop-test
 
 Set `params.extras.drop-test: true` for diagnostics, a cohort report and one report per capture.
+Optional `index_type` and `lanes` columns in `captures.csv` supply library details to the reports.
+Enable `annotate` to include Cell Ranger's suggested cell types. For a run over kept outputs,
+leave `annotate` off if the annotation files are absent.
+
 The workflow uses the drop-test defaults unless `deps.drop-test-config` names a YAML file.
 All seven commands read the same file. You can set the UMI floor, gene sets, sex markers
 and experimental switches there.
