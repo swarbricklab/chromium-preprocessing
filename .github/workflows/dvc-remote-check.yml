@@ -1,36 +1,84 @@
 name: DVC Remote Check
 
-# Triggered by pull_request_target, not pull_request: the workflow file then
-# always comes from main, so a pull request cannot change these steps or the
-# same-repository guard below, and the self-hosted runner group can limit the
-# runner to this workflow on refs/heads/main. Only branches pushed to this
-# repository (by people with write access) run; fork PRs are skipped.
-# Because the workflow file comes from main, a PR that edits this file runs
-# main's version until it is merged.
+# Keep this workflow on the default branch. Only CI for a single same-repository
+# pull request into main can reach the runner that has access to the DVC remote.
 on:
-  pull_request_target:
-    branches: [main]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions: {}
 
 jobs:
+  verify:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      github.event.workflow_run.pull_requests[0].head.repo.id == github.event.repository.id &&
+      github.event.workflow_run.pull_requests[0].base.repo.id == github.event.repository.id &&
+      github.event.workflow_run.pull_requests[0].base.ref == 'main' &&
+      github.event.workflow_run.pull_requests[0].head.sha == github.event.workflow_run.head_sha &&
+      github.event.workflow_run.pull_requests[1].number == null
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Verify the open pull request still points to the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        shell: bash
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" |
+            jq -e --argjson id "$GITHUB_REPOSITORY_ID" --arg sha "$SHA" '
+              .state == "open" and .base.repo.id == $id and .base.ref == "main" and
+              .head.repo.id == $id and .head.sha == $sha'
+
   dvc-check:
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: [self-hosted, qxub-runner]
+    needs: verify
+    runs-on:
+      group: gadi-public
+      labels: qxub-runner
     permissions:
       contents: read
       pull-requests: write
-
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out only DVC metadata at the verified commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            !/*
+            /.dvc/config
+            /.dvc/.gitignore
+            /.dvcignore
+            ?*.dvc
+            !?*.dvc/
 
-      - name: Install latest dvc_tools
-        run: pip install --upgrade git+https://github.com/swarbricklab/dvc_tools.git
+      - name: Require the trusted remote and standalone DVC pointers
+        shell: bash
+        run: |
+          git diff --quiet "$GITHUB_SHA" HEAD -- .dvc .dvcignore
+          pipelines=$(git ls-files -- 'dvc.yaml' '*/dvc.yaml' 'dvc.lock' '*/dvc.lock')
+          links=$(find . -path ./.git -prune -o -type l -print -quit)
+          if [[ -n "$pipelines" || -n "$links" ]]; then
+            echo "::error::Review the DVC check before using pipelines or symbolic links."
+            exit 1
+          fi
+
+      - name: Install dvc-tools
+        run: python3 -m pip install git+https://github.com/swarbricklab/dvc_tools.git@d603d88c6af72dc4707e7337772e4d2141a5d286
 
       - name: Check DVC remote
-        uses: swarbricklab/ci/dvc-remote-check@main
+        uses: swarbricklab/ci/dvc-remote-check@fe2eacaa63e9e40a643806374a2bc96e2c4b1cf4
         with:
           dvc-remote: gadi-chromium-processing
-          pr-number: ${{ github.event.pull_request.number }}
+          pr-number: ${{ github.event.workflow_run.pull_requests[0].number }}
           github-token: ${{ github.token }}

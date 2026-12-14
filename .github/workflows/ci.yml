@@ -64,6 +64,27 @@ jobs:
             --configfile config/tests/multi/config.yaml \
             --default-resources "jobmode='local'"
 
+      - name: Missing retained BAMs must stop diagnostics before scheduling upstream jobs
+        run: |
+          for mode in count multi; do
+            cfg=config/tests/$mode
+            capture=$(awk -F, 'NR == 2 {print $1}' "$cfg/captures.csv")
+            root=.tests/integration/results/cellranger/${mode}_test
+            for rule in capture_metadata drop_test_alignments; do
+              target=capture_metadata
+              if [[ $rule == drop_test_alignments ]]; then
+                target=$root/drop_test/$capture/barcodes_alignments.tsv.gz
+              fi
+              if snakemake -n "$target" --configfile "$cfg/config.yaml" \
+                  --allowed-rules "$rule" > missing.log 2>&1; then
+                cat missing.log
+                exit 1
+              fi
+              grep -F "MissingInputException in rule $rule" missing.log
+              grep -F "/$capture/assigned_alignments.bam" missing.log
+            done
+          done
+
       - name: Check the drop-test fixture comparison
         run: python .tests/unit/test_compare_to_golden.py
 

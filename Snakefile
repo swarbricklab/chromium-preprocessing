@@ -37,8 +37,7 @@ if assays == ['gene-expression'] and not config['params']['extras'].get('hto', F
 else:
     mode = "multi"
 
-if not preflight_check():
-    exit()
+preflight_check()
 
 # The following section dynamically loads rule files depending on config choices
 # and validates config schemas according to these selections
@@ -48,7 +47,6 @@ targets = [report_dir/"cellranger/master_index.html"]
 
 if assays == ['gene-expression'] and not config['params']['extras'].get('hto', False) and not config['params']['extras'].get('ocm', False):
     # When only gene-expression libraries are present and no HTO/OCM demux, use 'cellranger count'
-    print("Running cellranger count")
     include: 'workflow/rules/cellranger_count.smk'
     include: 'workflow/rules/restructure_count.smk'
     validate(config,"workflow/schemas/count.json")
@@ -60,15 +58,12 @@ elif assays == ['vdj']:
     print("Use multi by providing gene expression libraries as well")
 else:
     # Use 'cellranger multi' if more than one assay present
-    print("Running cellranger multi")
     include: 'workflow/rules/cellranger_multi.smk'
     if config['params']['extras'].get('hto') or config['params']['extras'].get('ocm'):
         samples=pd.read_csv(config['deps']['captures']).set_index('sample', drop=False)
         if config['params']['extras'].get('hto'):
-            print("Running HTO demux")
             validate(captures,"workflow/schemas/hto.json")
         else:
-            print("Running OCM demux")
             validate(captures,"workflow/schemas/ocm.json")
         include: 'workflow/rules/restructure_hto_ocm.smk'
         targets.extend(hto_ocm_targets())
@@ -78,7 +73,6 @@ else:
         targets.extend(multi_targets())
 # Optionally use 'cellranger aggr' to aggregate split pools
 if config['params']['extras']['aggr']:
-    print("Running cellranger aggr")
     include: 'workflow/rules/cellranger_aggr.smk'
     targets.extend(aggr_count_targets())
     if 'vdj' in assays:
@@ -95,7 +89,6 @@ if config['params']['extras']['predemux']:
             "params.extras.predemux is not supported with params.extras.hto or params.extras.ocm: "
             "set predemux to false for an HTO or OCM run."
         )
-    print("Running pre-demux cell filtering")
     include: 'workflow/rules/predemux.smk'
     targets.extend(predemux_targets())
     validate(config, "workflow/schemas/predemux.json")
@@ -138,7 +131,6 @@ if config['params']['extras'].get('swapped-drops', False):
             "params.extras.swapped-drops is not supported with params.extras.hto or "
             "params.extras.ocm: set swapped-drops to false for an HTO or OCM run."
         )
-    print("Running swapped-drops (index hopping removal)")
     validate(config, "workflow/schemas/swapped_drops.json")
     include: 'workflow/rules/swapped_drops.smk'
     targets.extend(swapped_drops_targets())
@@ -152,7 +144,6 @@ if config['params']['extras']['droplet-tools']:
             "params.extras.droplet-tools is not supported with params.extras.hto or "
             "params.extras.ocm: set droplet-tools to false for an HTO or OCM run."
         )
-    print("Running droplet-tools (DropletUtils on the raw matrix)")
     validate(config, "workflow/schemas/droplet_tools.json")
     include: 'workflow/rules/droplet_tools.smk'
     targets.extend(droplet_tools_targets())
@@ -166,13 +157,11 @@ if config['params']['extras']['drop-test']:
             "params.extras.drop-test is not supported with params.extras.hto or "
             "params.extras.ocm: set drop-test to false for an HTO or OCM run."
         )
-    print("Running drop-test (diagnostics) and MultiQC")
     include: 'workflow/rules/drop_test.smk'
     targets.extend(drop_test_targets())
 
 # Optionally use 'cellranger annotate' to assign cell type labels
 if config['params']['extras']['annotate']:
-    print("Running cellranger annotate")
     include: 'workflow/rules/annotate.smk'
     targets.extend(annotate_targets())
 
