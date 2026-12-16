@@ -596,7 +596,9 @@ The report reads `index_type` and `lanes` from `captures.csv` when supplied. Wit
 Cell Ranger's coarse cell types are suggestions before quality control. The report matches
 them to called cells by barcode. These labels do not affect flags or filtering.
 
-Open `<reports>/multiqc/multiqc_report.html` to compare capture medians. When annotations
+Open `<reports>/multiqc/multiqc_report.html` to compare capture medians.
+Use the questions at the top to jump to the plots. Expand the guides above the
+explorer for examples of biological differences and reasons the cell callers disagree. When annotations
 are available, compare the same suggested cell type across captures or see how the types
 differ within each capture. Check how many cells contribute to each median.
 
@@ -607,13 +609,23 @@ the barcode tables unchanged. Each capture page links back to the comparison. Ke
 
 The `drop_test_cohort` rule combines the summaries in each capture's `report.json`.
 The cohort explorer uses these summaries and contains no individual barcodes.
+Expand the cell composition chart to sort the selected captures by a suggested
+type’s share. The heatmap compares all captures and stays fixed as you select
+points. It needs at least three captures and two varying measurements.
+
+For analysis, use `<results>/drop_test/<capture>/captures_*.tsv` by `capture_id`
+and `barcodes_*.tsv.gz` by `capture_id` and the original `barcode`. Join the
+annotation CSV for the same capture by barcode. See the
+[Python and R examples](https://github.com/swarbricklab/drop-test#python).
+A missing flag can mean the check did not apply. These diagnostics leave the
+predemux inputs and selections unchanged.
 
 | Rule | Input | Output under `<reports>/multiqc/` |
 |---|---|---|
 | `multiqc` | `multiqc/` from all captures and the combined summaries | `multiqc_report.html` and `multiqc_data/` |
 | `multiqc_capture` | `multiqc_capture/` from one capture | `captures/<capture>.html` |
 
-For count runs, both reports show MultiQC's [Cell Ranger module](https://docs.seqera.io/multiqc/modules/cellranger) after General Statistics.
+For count runs, both reports show MultiQC's [Cell Ranger module](https://docs.seqera.io/multiqc/modules/cellranger) after the interactive comparisons.
 Rule `multiqc_web_summary` links each web summary as `<capture>_web_summary.html` so the
 module can read it. The module does not read `cellranger multi` summaries. Both modes use
 drop-test's barcode rank curve. The package writes the same `multiqc_config.yaml` for each capture.
