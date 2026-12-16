@@ -19,7 +19,8 @@ def check_page(path, mode, detail):
     if detail:
         assert 'id="drop_test_types"' in html and 'id="drop_test_shares"' in html, path
     else:
-        assert 'id="drop_test_composition"' in html, path
+        assert 'id="dt-bars"' in html and 'id="drop_test_composition"' not in html, path
+        assert ('id="drop_test_covariation"' in html) == (mode == "count"), path
         assert 'id="drop_test_mito_distribution"' in html, path
     assert ('id="cellranger"' in html) == (mode == "count"), path
     if mode == "count":

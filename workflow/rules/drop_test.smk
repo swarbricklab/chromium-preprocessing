@@ -376,6 +376,8 @@ def capture_links(wildcards):
         for capture in captures.index
     ]
     return (
+        '<a href="#drop_test_cohort">Which captures stand apart?</a> · '
+        '<a href="#drop_test_rank">Where does the cell population end?</a>'
         "<details><summary>Open a capture report</summary>"
         + " · ".join(links)
         + "</details>"
@@ -397,7 +399,11 @@ rule multiqc_capture:
     params:
         out=report_dir / "multiqc/captures",
         title=lambda wildcards: "Capture " + escape(wildcards.capture),
-        link='<a href="../multiqc_report.html">Compare all captures</a>',
+        link=(
+            '<a href="#drop_test_cell_scatter">Which cells stand apart?</a> · '
+            '<a href="#drop_test_rank">How clear is the cell boundary?</a> · '
+            '<a href="../multiqc_report.html">Compare all captures</a>'
+        ),
     shell:
         "multiqc --strict --no-version-check --module cellranger --module custom_content "
         "--config {input.settings:q} --outdir {params.out:q} --no-data-dir "
@@ -410,15 +416,13 @@ rule drop_test_cohort:
     input:
         expand(rules.drop_test_report.output.record, capture=captures.index),
     output:
-        temp(report_dir / "multiqc/drop_test_cohort_mqc.json"),
+        temp(directory(report_dir / "multiqc/cohort")),
     log:
         log_dir / "drop_test/cohort.log",
     conda:
         "../envs/drop_test.yaml"
-    params:
-        out=report_dir / "multiqc",
     shell:
-        "drop-test cohort {input:q} --out {params.out:q} > {log:q} 2>&1"
+        "drop-test cohort {input:q} --out {output:q} > {log:q} 2>&1"
 
 
 rule multiqc:
